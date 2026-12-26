@@ -373,10 +373,10 @@ def render_badcase_lab() -> None:
     st.divider()
     st.markdown(f"**工程启示**：{case['takeaway']}")
 
-    gif_path = ASSETS_DIR / "verifier_catch_demo.gif"
-    if case["id"] == "fluoxetine_6_of_7" and gif_path.exists():
-        with st.expander("查看 Tool-Augmented Verifier 现场捉妖动图（h2_b2_003）", expanded=False):
-            st.image(str(gif_path), caption="v1.1 纯文本裁判误放 vs v2.1 工具增强裁判 RDKit SMARTS 现场证伪", use_container_width=True)
+    anatomy_path = ASSETS_DIR / "fluoxetine_case_anatomy.png"
+    if case["id"] == "fluoxetine_6_of_7" and anatomy_path.exists():
+        with st.expander("查看氟西汀案例完整解剖图（RDKit 2D 分子高亮 + 7 模型实测 + 裁判对决）", expanded=False):
+            st.image(str(anatomy_path), caption="RDKit 2D 分子结构高亮与纯文本裁判 vs 工具增强裁判裁决对比", use_container_width=True)
 
 
 def render_leaderboard_view() -> None:

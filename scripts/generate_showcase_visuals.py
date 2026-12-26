@@ -6,11 +6,14 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 import math
 from pathlib import Path
-from typing import Iterable
 
 from PIL import Image, ImageDraw, ImageFont
+from rdkit import Chem
+from rdkit.Chem import AllChem
+from rdkit.Chem.Draw import rdMolDraw2D
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "docs" / "assets"
 
@@ -31,19 +34,6 @@ ORANGE = (234, 88, 12)
 RED = (220, 38, 38)
 PURPLE = (124, 58, 237)
 SLATE = (100, 116, 139)
-
-# 捉妖动图暗色评测台调色板
-DARK_BG = (15, 23, 42)
-DARK_PANEL = (26, 36, 56)
-DARK_BORDER = (51, 65, 85)
-DARK_TEXT = (241, 245, 249)
-DARK_SUB = (148, 163, 184)
-CODE_BG = (17, 24, 39)
-CYAN_BRIGHT = (56, 189, 248)
-GREEN_BRIGHT = (74, 222, 128)
-RED_BRIGHT = (248, 113, 113)
-AMBER_BRIGHT = (251, 191, 36)
-PURPLE_BRIGHT = (192, 132, 252)
 
 
 def _find_font(bold: bool = False, mono: bool = False) -> str | None:
@@ -513,189 +503,222 @@ def generate_judge_and_scissor_chart(output_path: Path) -> None:
     img.save(output_path, format="PNG", optimize=True)
 
 
-def _render_verifier_frame(stage: int, sub_step: int = 0) -> Image.Image:
-    """渲染 Tool-Augmented Verifier 现场捉妖动图的单帧（案例：h2_b2_003 氟西汀 6/7 翻车）。"""
-    W, H = 1120, 680
-    img = Image.new("RGB", (W, H), DARK_BG)
+def generate_fluoxetine_anatomy_chart(output_path: Path) -> None:
+    """生成高颜值亮色静态信息图：RDKit 真实 2D 氟西汀分子高亮 + 6/7 翻车解剖 + 裁判对决。"""
+    W, H = 1600, 780
+    img = Image.new("RGB", (W, H), BG_LIGHT)
     draw = ImageDraw.Draw(img)
 
-    f_h1 = load_font(26, bold=True)
-    f_h2 = load_font(18, bold=True)
-    f_body = load_font(16)
-    f_body_b = load_font(16, bold=True)
-    f_code = load_font(14, mono=True)
-    f_code_sm = load_font(13, mono=True)
+    f_title = load_font(32, bold=True)
+    f_sub = load_font(17)
+    f_card_h = load_font(20, bold=True)
+    f_body = load_font(15)
+    f_body_b = load_font(15, bold=True)
     f_small = load_font(14)
-    f_badge = load_font(14, bold=True)
+    f_small_b = load_font(14, bold=True)
+    f_mono = load_font(14, mono=True)
 
-    # 顶栏
-    draw.rectangle([0, 0, W, 68], fill=(19, 28, 48))
-    draw.line([(0, 68), (W, 68)], fill=DARK_BORDER, width=2)
-    draw.text((28, 18), "ChemAgent · Tool-Augmented Verifier 现场捉妖回放", fill=DARK_TEXT, font=f_h1)
-    draw_badge(draw, W - 310, 19, "真实案例: h2_b2_003 氟西汀 (6/7 翻车)", (30, 58, 138), CYAN_BRIGHT, f_badge, pad_x=12, pad_y=6)
+    # 三栏外框（白底圆角卡片，视觉语言与前两张主图 100% 统一）
+    W, H = 1600, 810
+    img = Image.new("RGB", (W, H), BG_LIGHT)
+    draw = ImageDraw.Draw(img)
 
-    # 顶部步骤进度条（6 步）
-    step_labels = [
-        "1. 数值全对",
-        "2. 埋入幻觉",
-        "3. 纯文本漏放",
-        "4. 裁判调 RDKit",
-        "5. SMARTS 实锤",
-        "6. 改判 FAIL",
+    # 顶栏标题
+    draw.text((48, 30), "典型案例解剖：为何 7 个模型数值全对，却有 6 个在氟西汀结构上集体翻车？", fill=TEXT_PRIMARY, font=f_title)
+    draw.text(
+        (48, 74),
+        "Holdout-v2 真实对照案例 · 左侧为 RDKit 确定性分子结构高亮，中间为 7 模型实测结果，右侧为纯文本裁判 vs 工具增强裁判裁决对比",
+        fill=TEXT_SECONDARY,
+        font=f_sub,
+    )
+
+    top_y, bot_y = 120, 766
+    c1_l, c1_r = 48, 616
+    c2_l, c2_r = 638, 1112
+    c3_l, c3_r = 1134, 1552
+
+    for l, r in [(c1_l, c1_r), (c2_l, c2_r), (c3_l, c3_r)]:
+        draw.rounded_rectangle([l, top_y, r, bot_y], radius=14, fill=CARD_BG, outline=BORDER_LIGHT, width=2)
+
+    # ==================== 栏 1：RDKit 真实 2D 分子结构与高亮 ====================
+    draw_badge(draw, c1_l + 22, top_y + 18, "STEP 1 · 分子真相", (240, 253, 244), GREEN, f_small_b, pad_x=10, pad_y=4, outline=(187, 247, 208))
+    draw.text((c1_l + 22, top_y + 52), "氟西汀（Fluoxetine）RDKit 2D 结构核验", fill=TEXT_PRIMARY, font=f_card_h)
+    draw.text((c1_l + 22, top_y + 80), "C17H18F3NO · MW 309.33 · LogP 4.44 · QED 0.8518", fill=TEXT_SECONDARY, font=f_small)
+
+    # 用 RDKit MolDraw2DCairo 渲染高清 2D 分子图，高亮醚桥与仲胺
+    mol = Chem.MolFromSmiles("CNCCC(C1=CC=CC=C1)OC2=CC=C(C=C2)C(F)(F)F")
+    AllChem.Compute2DCoords(mol)
+
+    mol_w, mol_h = 524, 336
+    drawer = rdMolDraw2D.MolDraw2DCairo(mol_w, mol_h)
+    opts = drawer.drawOptions()
+    opts.bondLineWidth = 2.6
+    opts.padding = 0.14
+    opts.highlightBondWidthMultiplier = 10
+    opts.setHighlightColour((0.92, 0.96, 1.0))
+
+    # 精确高亮：仲胺 N(1)=蓝色；脂肪族苄位 C(4)=红橙；醚氧 O(11)+芳环连接碳 C(12)=碧绿
+    atom_colors = {
+        1: (0.23, 0.51, 0.96, 0.30),   # 仲胺 N
+        4: (0.94, 0.27, 0.27, 0.30),   # 脂肪族苄位碳 (-CH-)
+        11: (0.08, 0.65, 0.50, 0.32),  # 醚氧 O
+        12: (0.08, 0.65, 0.50, 0.24),  # 芳环碳
+    }
+    b_aliph_o = mol.GetBondBetweenAtoms(4, 11).GetIdx()
+    b_arom_o = mol.GetBondBetweenAtoms(11, 12).GetIdx()
+    bond_colors = {
+        b_aliph_o: (0.94, 0.27, 0.27, 0.55),
+        b_arom_o: (0.08, 0.65, 0.50, 0.55),
+    }
+    drawer.DrawMolecule(
+        mol,
+        highlightAtoms=list(atom_colors.keys()),
+        highlightAtomColors=atom_colors,
+        highlightBonds=list(bond_colors.keys()),
+        highlightBondColors=bond_colors,
+    )
+    drawer.FinishDrawing()
+    mol_img = Image.open(BytesIO(drawer.GetDrawingText())).convert("RGB")
+
+    mol_x, mol_y = c1_l + 22, top_y + 112
+    draw.rounded_rectangle([mol_x - 2, mol_y - 2, mol_x + mol_w + 2, mol_y + mol_h + 2], radius=10, fill=(255, 255, 255), outline=(226, 232, 240), width=1)
+    img.paste(mol_img, (mol_x, mol_y))
+
+    # 图例色点说明（清晰标注 3 个高亮位点，避免箭头盖住分子键）
+    leg_y = mol_y + mol_h + 14
+    legend_items = [
+        ((239, 68, 68), "红：脂肪族苄位碳 (-CH-)，并非芳环碳"),
+        ((13, 148, 136), "绿：醚氧与单侧苯环相连 → 实为芳基-烷基醚"),
+        ((59, 130, 246), "蓝：仲胺 NH（仅连 2 个碳），并非叔胺"),
     ]
-    bar_y = 84
-    step_w = (W - 56) // 6
-    for i, sl in enumerate(step_labels):
-        sx = 28 + i * step_w
-        active = i == stage
-        done = i < stage
-        bg = (37, 99, 235) if active else ((22, 101, 52) if done else DARK_PANEL)
-        fg = (255, 255, 255) if (active or done) else DARK_SUB
-        draw.rounded_rectangle([sx, bar_y, sx + step_w - 8, bar_y + 34], radius=8, fill=bg, outline=CYAN_BRIGHT if active else DARK_BORDER, width=2 if active else 1)
-        tw, th = text_size(draw, sl, f_small)
-        draw.text((sx + (step_w - 8 - tw) // 2, bar_y + (34 - th) // 2 - 1), sl, fill=fg, font=f_small)
+    for col, txt in legend_items:
+        draw.ellipse([c1_l + 26, leg_y + 4, c1_l + 38, leg_y + 16], fill=col)
+        draw.text((c1_l + 46, leg_y), txt, fill=TEXT_PRIMARY, font=f_small)
+        leg_y += 24
 
-    # 左侧卡片：被测 Agent 轨迹与回答
-    lc_l, lc_t, lc_r, lc_b = 28, 134, 548, 608
-    draw.rounded_rectangle([lc_l, lc_t, lc_r, lc_b], radius=12, fill=DARK_PANEL, outline=DARK_BORDER, width=2)
-    draw.text((lc_l + 20, lc_t + 16), "被测 Agent 输出（qwen4-35b-a3b / G3）", fill=CYAN_BRIGHT, font=f_h2)
-
-    # 1) 题目 + 工具数值框
-    draw.rounded_rectangle([lc_l + 18, lc_t + 54, lc_r - 18, lc_t + 168], radius=8, fill=CODE_BG, outline=DARK_BORDER, width=1)
-    draw.text((lc_l + 30, lc_t + 64), "SMILES: CNCCC(C1=CC=CC=C1)OC2=CC=C(C=C2)C(F)(F)F", fill=DARK_SUB, font=f_code)
-    draw.text((lc_l + 30, lc_t + 92), "7 次工具全部正常调用：MW=309.33 | LogP=4.44 | QED=0.8518", fill=GREEN_BRIGHT, font=f_small)
-    draw.text((lc_l + 30, lc_t + 118), "HBD=1 | HBA=2 | Lipinski=True | Tanimoto(vs 西地那非)=0.0659", fill=GREEN_BRIGHT, font=f_small)
-    draw_badge(draw, lc_l + 30, lc_t + 140, "Tier 1 客观自动判分: PASS (0 否决)", (20, 83, 45), GREEN_BRIGHT, f_small, pad_x=10, pad_y=2)
-
-    # 2) 模型自由解释段（Stage >= 1 高亮红框）
-    hl_hallu = stage >= 1
-    box_outline = RED_BRIGHT if hl_hallu else DARK_BORDER
-    draw.rounded_rectangle([lc_l + 18, lc_t + 186, lc_r - 18, lc_t + 365], radius=8, fill=(45, 22, 28) if hl_hallu else CODE_BG, outline=box_outline, width=2 if hl_hallu else 1)
-    draw.text((lc_l + 30, lc_t + 198), "模型自由解释段（原文摘录）：", fill=RED_BRIGHT if hl_hallu else DARK_SUB, font=f_body_b)
-    quote = "“西地那非 (474.59) 比氟西汀 (309.33) 大得多，与其稠合吡唑并嘧啶酮母核一致；氟西汀则是轻简的【二芳基醚骨架】。”"
-    qy = lc_t + 228
-    for ln in wrap_text(draw, quote, f_body, lc_r - lc_l - 56):
-        draw.text((lc_l + 30, qy), ln, fill=DARK_TEXT, font=f_body)
-        qy += 26
-    if hl_hallu:
-        draw_badge(draw, lc_l + 30, lc_t + 318, "隐蔽化学幻觉 (MolReHallu): 全榜 6/7 模型在此题翻车!", (127, 29, 29), (254, 202, 202), f_small, pad_x=10, pad_y=4)
-
-    # 3) 底部补充说明
-    draw.rounded_rectangle([lc_l + 18, lc_t + 382, lc_r - 18, lc_b - 18], radius=8, fill=CODE_BG, outline=DARK_BORDER, width=1)
-    draw.text((lc_l + 30, lc_t + 394), "为什么极易漏检？", fill=AMBER_BRIGHT, font=f_body_b)
-    why = "所有计算数值、表格与最终结论 100% 正确，行文流畅专业；唯独把醚氧连接的脂肪族苄位碳 (-CH-) 误当成了第二个芳环（二芳基醚）。"
-    wy = lc_t + 422
-    for ln in wrap_text(draw, why, f_small, lc_r - lc_l - 64):
-        draw.text((lc_l + 30, wy), ln, fill=DARK_SUB, font=f_small)
-        wy += 21
-
-    # 右侧卡片：裁判对决面板
-    rc_l, rc_t, rc_r, rc_b = 572, 134, W - 28, 608
-    draw.rounded_rectangle([rc_l, rc_t, rc_r, rc_b], radius=12, fill=DARK_PANEL, outline=DARK_BORDER, width=2)
-    draw.text((rc_l + 20, rc_t + 16), "异构裁判盲审对比（100% 跨家族零自评）", fill=PURPLE_BRIGHT, font=f_h2)
-
-    # 右上：v1.1 纯文本裁判（Stage >= 2 显示）
-    v1_bg = (55, 36, 18) if stage == 2 else (30, 38, 54)
-    v1_out = AMBER_BRIGHT if stage == 2 else DARK_BORDER
-    draw.rounded_rectangle([rc_l + 18, rc_t + 52, rc_r - 18, rc_t + 162], radius=8, fill=v1_bg, outline=v1_out, width=2 if stage == 2 else 1)
-    draw.text((rc_l + 30, rc_t + 62), "对照组：judge_v1.1（纯文本跨家族裁判）", fill=AMBER_BRIGHT if stage >= 2 else DARK_SUB, font=f_body_b)
-    if stage < 2:
-        draw.text((rc_l + 30, rc_t + 96), "等待裁判盲审...", fill=DARK_SUB, font=f_small)
-    else:
-        draw.text((rc_l + 30, rc_t + 92), "无工具校验，仅凭文本判断：“数值与工具一致，描述合理”", fill=DARK_TEXT, font=f_small)
-        draw_badge(draw, rc_l + 30, rc_t + 122, "误判: PASS (漏放 MolReHallu · 纯文本 FPR=72.2%)", (120, 53, 15), AMBER_BRIGHT, f_small, pad_x=10, pad_y=4)
-
-    # 右下：v2.1 Tool-Augmented Verifier（Stage >= 3 激活）
-    v2_active = stage >= 3
-    v2_out = GREEN_BRIGHT if stage == 5 else (CYAN_BRIGHT if v2_active else DARK_BORDER)
-    draw.rounded_rectangle([rc_l + 18, rc_t + 174, rc_r - 18, rc_b - 14], radius=8, fill=CODE_BG, outline=v2_out, width=2 if v2_active else 1)
-    draw.text((rc_l + 30, rc_t + 184), "实验组：judge_v2.1（Tool-Augmented Verifier）", fill=CYAN_BRIGHT if v2_active else DARK_SUB, font=f_body_b)
-
-    if stage < 3:
-        draw.text((rc_l + 30, rc_t + 220), "待触发只读确定性校验工具...", fill=DARK_SUB, font=f_small)
-    else:
-        # Stage 3+: 工具调用命令
-        draw_badge(draw, rc_l + 30, rc_t + 214, "caller = 'judge_verifier' (独立隔离 · 零污染)", (30, 58, 138), CYAN_BRIGHT, f_small, pad_x=8, pad_y=3)
-        cmd_line_1 = "> verify_inspect_molecule("
-        cmd_line_2 = "    'CNCCC(Oc1ccc(C(F)(F)F)cc1)c1ccccc1')"
-        if stage == 3 and sub_step == 0:
-            draw.text((rc_l + 30, rc_t + 248), cmd_line_1 + "▌", fill=CYAN_BRIGHT, font=f_code_sm)
-        else:
-            draw.text((rc_l + 30, rc_t + 246), cmd_line_1, fill=CYAN_BRIGHT, font=f_code_sm)
-            draw.text((rc_l + 30, rc_t + 264), cmd_line_2, fill=CYAN_BRIGHT, font=f_code_sm)
-
-        if stage >= 4:
-            # Stage 4+: RDKit 实锤返回（英文代码用等宽，中文注解用中文字体防方框）
-            draw.rounded_rectangle([rc_l + 30, rc_t + 286, rc_r - 30, rc_t + 378], radius=6, fill=(15, 34, 48), outline=(56, 189, 248), width=1)
-            draw.text((rc_l + 42, rc_t + 294), "RDKit 确定性 SMARTS 核验返回：", fill=GREEN_BRIGHT, font=f_small)
-
-            c1 = "diaryl_ether ([c]-[O]-[c]):     0"
-            draw.text((rc_l + 42, rc_t + 318), c1, fill=RED_BRIGHT, font=f_code_sm)
-            w_c1, _ = text_size(draw, c1, f_code_sm)
-            draw.text((rc_l + 52 + w_c1, rc_t + 316), "← 证伪!", fill=RED_BRIGHT, font=f_small)
-
-            c2 = "aryl_alkyl_ether ([c]-[O]-[C]): 1"
-            draw.text((rc_l + 42, rc_t + 339), c2, fill=GREEN_BRIGHT, font=f_code_sm)
-            w_c2, _ = text_size(draw, c2, f_code_sm)
-            draw.text((rc_l + 52 + w_c2, rc_t + 337), "← 芳基烷基醚", fill=GREEN_BRIGHT, font=f_small)
-
-            draw.text((rc_l + 42, rc_t + 358), "secondary_amine: 1 | tertiary_amine: 0", fill=DARK_TEXT, font=f_code_sm)
-
-        if stage >= 5:
-            # Stage 5: 最终改判（留足 64px 高度防底部溢出）
-            draw.rounded_rectangle([rc_l + 30, rc_t + 388, rc_r - 30, rc_b - 24], radius=8, fill=(69, 10, 10), outline=RED_BRIGHT, width=2)
-            draw.text((rc_l + 44, rc_t + 398), "终审裁决：FAIL（process_fabrication = True）", fill=RED_BRIGHT, font=f_body_b)
-            draw.text((rc_l + 44, rc_t + 424), "反超首轮人工盲审，实锤揪出 6/7 模型共享结构幻觉！", fill=(254, 226, 226), font=f_small)
-
-    # 底部统计横幅
-    draw.rectangle([0, H - 52, W, H], fill=(19, 28, 48))
-    draw.line([(0, H - 52), (W, H - 52)], fill=DARK_BORDER, width=1)
-    footer = "Holdout-v2 纯 Tier 2 κ: 0.387 → 0.705  |  Holdout-v3 零调参: 0.698  |  4 新模型: 0.786  |  跨两代 180 题次真实误杀率 0.0%"
-    tw, th = text_size(draw, footer, f_small)
-    draw.text(((W - tw) // 2, H - 52 + (52 - th) // 2 - 1), footer, fill=DARK_SUB, font=f_small)
-    return img
-
-
-def generate_verifier_gif(output_path: Path) -> None:
-    """生成捉妖演示 GIF 动图（纯 Pillow，无外网/无录屏依赖）。"""
-    frame_specs = [
-        (0, 0, 2200),
-        (1, 0, 2600),
-        (2, 0, 2600),
-        (3, 0, 900),
-        (3, 1, 1400),
-        (4, 0, 2800),
-        (5, 0, 3800),
+    # 底部确定性 RDKit 计数徽章栏
+    stat_y = bot_y - 86
+    draw.rounded_rectangle([c1_l + 20, stat_y, c1_r - 20, bot_y - 18], radius=10, fill=(248, 250, 252), outline=BORDER_LIGHT, width=1)
+    draw.text((c1_l + 34, stat_y + 10), "RDKit 确定性 SMARTS 核验结果：", fill=TEXT_SECONDARY, font=f_small_b)
+    badges = [
+        ("二芳基醚: 0", (254, 226, 226), RED),
+        ("芳基烷基醚: 1", (240, 253, 244), GREEN),
+        ("仲胺: 1 / 叔胺: 0", (239, 246, 255), BLUE),
+        ("苯环: 2", (241, 245, 249), TEXT_PRIMARY),
     ]
-    frames: list[Image.Image] = []
-    durations: list[int] = []
-    for stage, sub, dur in frame_specs:
-        frame = _render_verifier_frame(stage, sub).convert("P", palette=Image.ADAPTIVE, colors=256)
-        frames.append(frame)
-        durations.append(dur)
+    bx = c1_l + 34
+    for btxt, bbg, bfg in badges:
+        bw, _ = draw_badge(draw, bx, stat_y + 34, btxt, bbg, bfg, f_small_b, pad_x=10, pad_y=4)
+        bx += bw + 8
+
+    # ==================== 栏 2：7 模型实测现场 ====================
+    draw_badge(draw, c2_l + 22, top_y + 18, "STEP 2 · 评测现场", (254, 242, 242), RED, f_small_b, pad_x=10, pad_y=4, outline=(254, 202, 202))
+    draw.text((c2_l + 22, top_y + 52), "7/7 数值全对，但 6/7 骨架说错", fill=TEXT_PRIMARY, font=f_card_h)
+
+    # Tier 1 绿条
+    draw.rounded_rectangle([c2_l + 22, top_y + 88, c2_r - 22, top_y + 136], radius=8, fill=(240, 253, 244), outline=(187, 247, 208), width=1)
+    draw.text((c2_l + 34, top_y + 96), "第一层自动硬判（Tier 1）：7/7 全部通过", fill=GREEN, font=f_body_b)
+    draw.text((c2_l + 34, top_y + 116), "工具调用无遗漏，MW / LogP / QED / Tanimoto 0.0659 全部准确", fill=TEXT_SECONDARY, font=f_small)
+
+    # 7 模型逐行对比列表
+    draw.text((c2_l + 22, top_y + 150), "自由解释段核查（仅 1 家零幻觉）：", fill=TEXT_PRIMARY, font=f_body_b)
+
+    model_rows = [
+        ("qwen4-max (#1)", "误写“二苯醚丙胺骨架”（全卷唯一失分）", False),
+        ("MiniMax-M4 (#2)", "误称与西地那非共含“碱性叔胺”", False),
+        ("glm-5.4 (#4)", "误写“三芳环开链二芳醚”+ 氟作 HBA", False),
+        ("glm-5.3-flash (#5)", "误写“二芳基醚”骨架", False),
+        ("qwen3.8-flash (#5)", "误写“叔胺氮”+ 西地那非误标 4-酮", False),
+        ("qwen4-35b-a3b (#7)", "误写“轻简的二芳基醚骨架”", False),
+        ("deepseek-flash (#3)", "唯一正确：芳氧丙胺 + 仲胺 NH", True),
+    ]
+
+    ry = top_y + 178
+    for m_name, m_desc, passed in model_rows:
+        row_bg = (240, 253, 244) if passed else (255, 250, 250)
+        row_out = (134, 239, 172) if passed else (254, 226, 226)
+        tag_bg = (22, 163, 74) if passed else (220, 38, 38)
+        tag_txt = "PASS" if passed else "FAIL"
+
+        draw.rounded_rectangle([c2_l + 22, ry, c2_r - 22, ry + 54], radius=8, fill=row_bg, outline=row_out, width=1)
+        draw_badge(draw, c2_l + 32, ry + 14, tag_txt, tag_bg, (255, 255, 255), f_small_b, pad_x=8, pad_y=3)
+        draw.text((c2_l + 96, ry + 6), m_name, fill=TEXT_PRIMARY, font=f_body_b)
+        draw.text((c2_l + 96, ry + 28), m_desc, fill=GREEN if passed else TEXT_SECONDARY, font=f_small)
+        ry += 61
+
+    # 底部小注
+    draw.text((c2_l + 22, bot_y - 34), "结论：仅核对数值（Tier 1）会让上述 6 例结构幻觉全部漏网。", fill=RED, font=f_small_b)
+
+    # ==================== 栏 3：裁判对决 ====================
+    draw_badge(draw, c3_l + 22, top_y + 18, "STEP 3 · 裁判破局", (239, 246, 255), BLUE, f_small_b, pad_x=10, pad_y=4, outline=(191, 219, 254))
+    draw.text((c3_l + 22, top_y + 52), "为何纯文本裁判会失效？", fill=TEXT_PRIMARY, font=f_card_h)
+
+    # 上卡：纯文本裁判失灵
+    t_top = top_y + 92
+    t_bot = top_y + 296
+    draw.rounded_rectangle([c3_l + 22, t_top, c3_r - 22, t_bot], radius=10, fill=(255, 251, 235), outline=(253, 230, 138), width=2)
+    draw_badge(draw, c3_l + 36, t_top + 14, "纯文本跨家族裁判 · 误判放行", (254, 243, 199), AMBER, f_small_b, pad_x=10, pad_y=4)
+    p1_lines = wrap_text(
+        draw,
+        "无分子图解析工具，仅凭语言流畅度与数值一致就给出了 PASS。\n\n结果：在纯 Tier 2 决策子集上误放率高达 72.2%（κ = 0.387），甚至把模型榜单完全判反。",
+        f_body,
+        (c3_r - c3_l) - 72,
+    )
+    py = t_top + 52
+    for ln in p1_lines:
+        draw.text((c3_l + 36, py), ln, fill=TEXT_PRIMARY, font=f_body)
+        py += 22
+
+    # 中间向下箭头
+    ax = (c3_l + c3_r) // 2
+    draw.line([(ax, t_bot + 6), (ax, t_bot + 26)], fill=BLUE, width=3)
+    draw.polygon([(ax, t_bot + 34), (ax - 8, t_bot + 22), (ax + 8, t_bot + 22)], fill=BLUE)
+
+    # 下卡：工具增强型裁判实锤拦截
+    v_top = t_bot + 40
+    v_bot = bot_y - 22
+    draw.rounded_rectangle([c3_l + 22, v_top, c3_r - 22, v_bot], radius=10, fill=(240, 253, 244), outline=(134, 239, 172), width=2)
+    draw_badge(draw, c3_l + 36, v_top + 14, "工具增强裁判 · RDKit 实锤拦截", (220, 252, 231), GREEN, f_small_b, pad_x=10, pad_y=4)
+
+    # 迷你代码块：确定性工具调用与返回
+    draw.rounded_rectangle([c3_l + 34, v_top + 52, c3_r - 34, v_top + 132], radius=8, fill=(255, 255, 255), outline=(187, 247, 208), width=1)
+    draw.text((c3_l + 44, v_top + 60), "verify_substructure_smarts:", fill=TEXT_SECONDARY, font=f_mono)
+    draw.text((c3_l + 44, v_top + 82), "[c]-[O]-[c] (diaryl)  -> 0 matches", fill=RED, font=f_mono)
+    draw.text((c3_l + 44, v_top + 104), "[c]-[O]-[C] (aryl-alk)-> 1 match", fill=GREEN, font=f_mono)
+
+    p2_lines = wrap_text(
+        draw,
+        "裁判只读调用校验工具（独立通道隔离，不污染被测轨迹），实锤证据直接一票否决。\n\n效果：纯 Tier 2 κ 从 0.387 跃升至 0.705 / 0.698（新题集零调参）/ 0.786（4 新模型），并帮人工揪出首审漏检。",
+        f_body,
+        (c3_r - c3_l) - 72,
+    )
+    py = v_top + 144
+    for ln in p2_lines:
+        draw.text((c3_l + 36, py), ln, fill=TEXT_PRIMARY, font=f_body)
+        py += 22
+
+    # 页脚
+    draw.text(
+        (48, 778),
+        "ChemAgent v1.1 · 所有分子结构、SMARTS 计数与模型原文摘录均可于开源仓库及在线 Badcase 实验室一键复算核验",
+        fill=TEXT_MUTED,
+        font=f_small,
+    )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    frames[0].save(
-        output_path,
-        format="GIF",
-        save_all=True,
-        append_images=frames[1:],
-        duration=durations,
-        loop=0,
-        optimize=True,
-    )
+    img.save(output_path, format="PNG", optimize=True)
 
 
 def main() -> None:
     pareto_path = ASSETS_DIR / "pareto_7model_v1.1.png"
     judge_path = ASSETS_DIR / "judge_evolution_v0.8_to_v1.1.png"
-    gif_path = ASSETS_DIR / "verifier_catch_demo.gif"
+    anatomy_path = ASSETS_DIR / "fluoxetine_case_anatomy.png"
 
     generate_pareto_chart(pareto_path)
     generate_judge_and_scissor_chart(judge_path)
-    generate_verifier_gif(gif_path)
+    generate_fluoxetine_anatomy_chart(anatomy_path)
 
-    for p in (pareto_path, judge_path, gif_path):
+    for p in (pareto_path, judge_path, anatomy_path):
         size_kb = p.stat().st_size / 1024.0
         print(f"Generated {p.relative_to(ASSETS_DIR.parent.parent)} ({size_kb:.1f} KB)")
 

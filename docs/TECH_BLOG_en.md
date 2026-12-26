@@ -111,7 +111,7 @@ Two important boundaries deserve explicit disclosure:
 - **Exact scope of `0.0%` true false rejections**: Across the **180 combined runs** of v0.9 (120) and v1.0 (60), all 3 nominal false negatives relative to frozen first-pass human reviews turned out, upon author line-by-line audit with RDKit (not independent third-party arbitration), to be **genuine human-missed defects** (fluoxetine diaryl ether, glycine LogP arithmetic contradiction, and Case 4 stoichiometry)—yielding `0 / 180 = 0.0%` true false rejections within that 180-run scope. In the subsequent v1.1 transfer (120 runs), there was **1 strict false rejection** (end-to-end `FNR = 0.96%`): `glm-5.4` wrote an incorrect formula for furfural and immediately self-corrected inline; human adjudication pardoned it while the zero-tolerance verifier flagged it.
 - **Tool coverage ceiling**: The two residual misses on `Holdout-v3` involved a fabricated experimental water solubility constant for taurine (outside our 5 RDKit/GHS/IUPAC primitives) and atom-level protonation attribution. A verifier is only as sharp as the tools it carries.
 
-![Tool-Augmented Verifier Live Catch Demo](assets/verifier_catch_demo.gif)
+![Fluoxetine Case Anatomy](assets/fluoxetine_case_anatomy.png)
 
 ---
 
