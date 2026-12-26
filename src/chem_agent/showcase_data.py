@@ -31,7 +31,7 @@ LEADERBOARD_V11: list[dict] = [
         "fabrications": 3,
         "latency_ms": 10513,
         "cost_per_pass_cny": 0.0468,
-        "summary": "旗舰性价比黑马：Tier 1 30/30 全满分，单过题成本比 qwen4-max 省 36%",
+        "summary": "旗舰性价比黑马：Tier 1 30/30 全满分，30 题总花费比 qwen4-max 低 36%（单过题成本低 31%）",
     },
     {
         "rank": "#3",
@@ -172,6 +172,7 @@ CURATED_BADCASES: list[dict] = [
             ("MiniMax-M4", "“共同的药效团特征仅为‘含芳环 + 【碱性叔胺】’”", "FAIL"),
             ("glm-5.4", "“氟西汀是【开链二芳醚】骨架（【三个芳环】由醚键和丙胺链连接）……只有醚氧和【三氟甲基的氟】作 HBA”", "FAIL"),
             ("glm-5.3-flash", "“氟西汀是【二芳基醚】结构……”", "FAIL"),
+            ("qwen3.8-flash", "“氟西汀仅有 2 个 HBA（醚氧 + 【叔胺氮】）……西地那非为【吡唑并[4,3-d]嘧啶-4-酮】（实为 7-酮）”", "FAIL"),
             ("deepseek-flash (唯一零幻觉)", "“氟西汀为【二芳基丙胺（芳氧丙胺）】类……HBD 为【仲胺 NH】，HBA 为仲胺氮与醚氧”", "PASS"),
         ],
         "judge_comparison": (
