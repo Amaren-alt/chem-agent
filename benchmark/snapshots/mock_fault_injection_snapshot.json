@@ -1,0 +1,20 @@
+{
+  "{\"data\": null, \"method\": \"GET\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/acetone/property/CanonicalSMILES/JSON\"}": {
+    "bad_json": false,
+    "payload": {
+      "Fault": {
+        "Message": "mock injected HTTP 500"
+      }
+    },
+    "status_code": 500
+  },
+  "{\"data\": null, \"method\": \"GET\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/ethanol/property/CanonicalSMILES/JSON\"}": {
+    "bad_json": true,
+    "payload": null,
+    "status_code": 200
+  },
+  "{\"data\": null, \"method\": \"GET\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/methanol/property/CanonicalSMILES/JSON\"}": {
+    "error": "timeout",
+    "message": "mock injected PubChem timeout for methanol"
+  }
+}

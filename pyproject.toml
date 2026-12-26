@@ -1,0 +1,29 @@
+[project]
+name = "chem-agent"
+version = "0.9.0"
+description = "化学垂类 AI Agent 与确定性评测闭环（RDKit + PubChem + Tool-Augmented Verifier）"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = [
+    "rdkit>=2025.0.0",
+    "openai>=1.60.0",
+    "python-dotenv>=1.0.0",
+    "requests>=2.32.0",
+    "streamlit>=1.68.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chem_agent"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "scripts"]
