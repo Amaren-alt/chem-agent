@@ -69,9 +69,12 @@ def test_model_profile_validation_deep_immutability_and_env_resolution(monkeypat
     assert {
         "deepseek-flash-high",
         "qwen4-35b-a3b-thinking",
+        "qwen4-max-high",
         "qwen3.8-flash-thinking",
         "glm-5.3-flash-high",
         "glm-5.3-flash-max",
+        "glm-5.4-high",
+        "minimax-m4-high",
         "qwen-plus-compat",
         "glm-4.5-compat",
         "kimi-k3.2-flash-guarded",
@@ -108,6 +111,40 @@ def test_model_profile_validation_deep_immutability_and_env_resolution(monkeypat
         "reasoning_effort": "max",
         "thinking": {"type": "enabled"},
     }
+
+    qwen4_max = resolve_model_profile("qwen4-max-high")
+    assert qwen4_max.model_id == "qwen4-max"
+    assert qwen4_max.provider == "qwen"
+    assert qwen4_max.reasoning_tier == "high"
+    assert qwen4_max.reasoning_config_copy() == {"enable_thinking": True, "reasoning_effort": "high"}
+    assert qwen4_max.max_tokens == 8192
+    assert qwen4_max.input_price_per_1m == pytest.approx(10.00)
+    assert qwen4_max.output_price_per_1m == pytest.approx(30.00)
+
+    glm54 = resolve_model_profile("glm-5.4-high")
+    assert glm54.model_id == "glm-5.4"
+    assert glm54.provider == "glm"
+    assert glm54.reasoning_tier == "high"
+    assert glm54.reasoning_config_copy() == {
+        "reasoning_effort": "high",
+        "thinking": {"type": "enabled"},
+    }
+    assert glm54.max_tokens == 8192
+    assert glm54.input_price_per_1m == pytest.approx(8.00)
+    assert glm54.output_price_per_1m == pytest.approx(28.00)
+
+    mm4 = resolve_model_profile("minimax-m4-high")
+    assert mm4.model_id == "MiniMax-M4"
+    assert mm4.provider == "minimax"
+    assert mm4.api_key_env == "MINIMAX_API_KEY"
+    assert mm4.temperature is None
+    assert mm4.reasoning_tier == "high"
+    assert mm4.reasoning_config_copy() == {"reasoning_effort": "high"}
+    assert mm4.max_tokens == 8192
+    assert mm4.input_price_per_1m == pytest.approx(5.00)
+    assert mm4.output_price_per_1m == pytest.approx(20.00)
+    monkeypatch.setenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1")
+    assert mm4.resolve_base_url() == "https://api.minimax.io/v1"
 
 
 def test_pubchem_snapshot_case_normalization_and_frozen_holdout_v2_replay():
@@ -214,6 +251,20 @@ def test_holdout_v2_runner_preflight_and_snapshot_copy(tmp_path, monkeypatch):
     assert copied.exists()
     with pytest.raises(FileExistsError):
         runner.prepare_run_snapshot_copy(runner.FROZEN_PUBCHEM_SNAPSHOT_PATH, copied)
+
+    exp_configs = runner.build_holdout_v2_expansion4_configs()
+    assert [c["group"] for c in exp_configs] == [
+        "qwen4_max_g3",
+        "qwen38_flash_g3",
+        "glm54_g3",
+        "minimax_m4_g3",
+    ]
+    assert all(c["enable_tools"] is True and c["tools_version"] == "TOOLS_V2" for c in exp_configs)
+    monkeypatch.setenv("MINIMAX_API_KEY", "mm-fake-test")
+    exp_info = runner.preflight_summary(exp_configs)
+    assert exp_info["total_runs"] == 120
+    assert exp_info["all_keys_ready"] is True
+    assert "mm-fake-test" not in str(exp_info)
 
 
 def test_record_or_replay_does_not_persist_transient_failures(tmp_path, monkeypatch):

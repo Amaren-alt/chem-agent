@@ -177,6 +177,28 @@ BUILTIN_PROFILES: dict[str, ModelProfile] = {
             "单价为内地标准刊例价（0.40/2.40 元/M，未计缓存命中折扣）。"
         ),
     ),
+    "qwen4-max-high": ModelProfile(
+        profile_id="qwen4-max-high",
+        provider="qwen",
+        model_id="qwen4-max",
+        api_key_env="DASHSCOPE_API_KEY",
+        base_url_env="DASHSCOPE_BASE_URL",
+        default_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        reasoning_tier="high",
+        reasoning_config={"enable_thinking": True, "reasoning_effort": "high"},
+        temperature=0.0,
+        max_tokens=8192,
+        timeout_s=90.0,
+        max_retries=0,
+        currency="CNY",
+        input_price_per_1m=10.00,
+        output_price_per_1m=30.00,
+        notes=(
+            "Qwen4-Max 旗舰推理模型，经阿里云百炼北京兼容端点调用；"
+            "显式锁定 high 思考档位以与 DeepSeek/GLM/Qwen4-35B-A3B 对齐；"
+            "内地标准刊例价 10.00/30.00 元/M（思考与非思考同价，未计缓存命中折扣）。"
+        ),
+    ),
     "qwen3.8-flash-thinking": ModelProfile(
         profile_id="qwen3.8-flash-thinking",
         provider="qwen",
@@ -235,6 +257,50 @@ BUILTIN_PROFILES: dict[str, ModelProfile] = {
         output_price_per_1m=2.80,
         notes=(
             "GLM-5.3-Flash 官方默认顶档（max，第 3/3 档）；用于与 high（第 2/3 档）对照或按各厂默认档位横评。"
+        ),
+    ),
+    "glm-5.4-high": ModelProfile(
+        profile_id="glm-5.4-high",
+        provider="glm",
+        model_id="glm-5.4",
+        api_key_env="ZHIPUAI_API_KEY",
+        base_url_env="ZHIPUAI_BASE_URL",
+        default_base_url="https://open.bigmodel.cn/api/paas/v4",
+        reasoning_tier="high",
+        reasoning_config={"reasoning_effort": "high", "thinking": {"type": "enabled"}},
+        temperature=0.0,
+        max_tokens=8192,
+        timeout_s=90.0,
+        max_retries=0,
+        currency="CNY",
+        input_price_per_1m=8.00,
+        output_price_per_1m=28.00,
+        notes=(
+            "GLM-5.4 旗舰 Loop Transformer 推理模型，经智谱官方 API 调用；"
+            "强制思考（不可 disabled），共 3 档（low/high/max[官方默认]），此处锁 high 与其他高档模型对齐；"
+            "单价为智谱官方人民币刊例价（8.00/28.00 元/M，未计缓存命中折扣）。"
+        ),
+    ),
+    "minimax-m4-high": ModelProfile(
+        profile_id="minimax-m4-high",
+        provider="minimax",
+        model_id="MiniMax-M4",
+        api_key_env="MINIMAX_API_KEY",
+        base_url_env="MINIMAX_BASE_URL",
+        default_base_url="https://api.minimaxi.com/v1",
+        reasoning_tier="high",
+        reasoning_config={"reasoning_effort": "high"},
+        temperature=None,
+        max_tokens=8192,
+        timeout_s=90.0,
+        max_retries=0,
+        currency="CNY",
+        input_price_per_1m=5.00,
+        output_price_per_1m=20.00,
+        notes=(
+            "MiniMax-M4 旗舰推理模型（中国大陆开放平台端点 api.minimaxi.com/v1，可通过 MINIMAX_BASE_URL 覆写）；"
+            "思考常驻不可关，5 档（low/medium/high/xhigh/max[默认]），此处锁 high；"
+            "官方 API 不支持自定义 temperature 故设为 None 省略；人民币刊例价 5.00/20.00 元/M。"
         ),
     ),
     "qwen-plus-compat": ModelProfile(

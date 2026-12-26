@@ -8,6 +8,10 @@
     },
     "status_code": 500
   },
+  "{\"data\": null, \"method\": \"GET\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/allantoin/property/CanonicalSMILES/JSON\"}": {
+    "error": "timeout",
+    "message": "mock injected PubChem timeout for allantoin"
+  },
   "{\"data\": null, \"method\": \"GET\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/ethanol/property/CanonicalSMILES/JSON\"}": {
     "bad_json": true,
     "payload": null,

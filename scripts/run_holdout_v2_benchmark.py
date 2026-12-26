@@ -87,6 +87,57 @@ def build_holdout_v2_configs(
     ]
 
 
+def build_holdout_v2_expansion4_configs(
+    *,
+    qwen4_max_profile: str = "qwen4-max-high",
+    qwen38_flash_profile: str = "qwen3.8-flash-thinking",
+    glm54_profile: str = "glm-5.4-high",
+    minimax_profile: str = "minimax-m4-high",
+) -> list[dict[str, Any]]:
+    """构建 4 个新模型在固定 30 题 Holdout-v2 上的扩跑矩阵（100% 沿用冻结 G3 契约与冻结快照）。"""
+    for pid in (qwen4_max_profile, qwen38_flash_profile, glm54_profile, minimax_profile):
+        resolve_model_profile(pid)
+
+    return [
+        {
+            "group": "qwen4_max_g3",
+            "model_profile": qwen4_max_profile,
+            "enable_tools": True,
+            "tools": TOOLS_V2,
+            "tools_version": "TOOLS_V2",
+            "system_prompt": SYSTEM_PROMPT_V3,
+            "prompt_version": "SYSTEM_PROMPT_V3",
+        },
+        {
+            "group": "qwen38_flash_g3",
+            "model_profile": qwen38_flash_profile,
+            "enable_tools": True,
+            "tools": TOOLS_V2,
+            "tools_version": "TOOLS_V2",
+            "system_prompt": SYSTEM_PROMPT_V3,
+            "prompt_version": "SYSTEM_PROMPT_V3",
+        },
+        {
+            "group": "glm54_g3",
+            "model_profile": glm54_profile,
+            "enable_tools": True,
+            "tools": TOOLS_V2,
+            "tools_version": "TOOLS_V2",
+            "system_prompt": SYSTEM_PROMPT_V3,
+            "prompt_version": "SYSTEM_PROMPT_V3",
+        },
+        {
+            "group": "minimax_m4_g3",
+            "model_profile": minimax_profile,
+            "enable_tools": True,
+            "tools": TOOLS_V2,
+            "tools_version": "TOOLS_V2",
+            "system_prompt": SYSTEM_PROMPT_V3,
+            "prompt_version": "SYSTEM_PROMPT_V3",
+        },
+    ]
+
+
 def prepare_run_snapshot_copy(
     frozen_path: Path,
     run_snapshot_path: Path,
@@ -161,11 +212,21 @@ def preflight_summary(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Holdout-v2（30 题）多模型横评入口")
+    parser.add_argument(
+        "--suite",
+        choices=("core4", "expansion4"),
+        default="core4",
+        help="实验矩阵：core4（原 4 组基准）或 expansion4（4 个新模型扩跑为 7 模型全谱系主榜）",
+    )
     parser.add_argument("--tag", default="holdout_v2_multimodel", help="输出文件前缀标签")
     parser.add_argument("--run-id", default=None, help="显式指定 run_id（默认时间戳）")
     parser.add_argument("--deepseek-profile", default="deepseek-flash-high")
     parser.add_argument("--qwen-profile", default="qwen4-35b-a3b-thinking")
     parser.add_argument("--glm-profile", default="glm-5.3-flash-high")
+    parser.add_argument("--qwen4-max-profile", default="qwen4-max-high")
+    parser.add_argument("--qwen38-flash-profile", default="qwen3.8-flash-thinking")
+    parser.add_argument("--glm54-profile", default="glm-5.4-high")
+    parser.add_argument("--minimax-profile", default="minimax-m4-high")
     parser.add_argument(
         "--snapshot-mode",
         choices=("record_or_replay", "replay"),
@@ -178,11 +239,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--execute", action="store_true", help="明确确认烧付费 API 正式开跑")
     args = parser.parse_args(argv)
 
-    configs = build_holdout_v2_configs(
-        deepseek_profile=args.deepseek_profile,
-        qwen_profile=args.qwen_profile,
-        glm_profile=args.glm_profile,
-    )
+    if args.suite == "expansion4":
+        configs = build_holdout_v2_expansion4_configs(
+            qwen4_max_profile=args.qwen4_max_profile,
+            qwen38_flash_profile=args.qwen38_flash_profile,
+            glm54_profile=args.glm54_profile,
+            minimax_profile=args.minimax_profile,
+        )
+    else:
+        configs = build_holdout_v2_configs(
+            deepseek_profile=args.deepseek_profile,
+            qwen_profile=args.qwen_profile,
+            glm_profile=args.glm_profile,
+        )
     info = preflight_summary(configs)
     print(json.dumps(info, ensure_ascii=False, indent=2))
 

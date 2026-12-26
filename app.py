@@ -1,17 +1,24 @@
-"""ChemAgent Streamlit 网页 Demo：离线化学工具工作台与在线多步 Agent 问答。"""
+"""ChemAgent Streamlit 网页 Demo：离线化学工具台、Badcase 交互实验室、7 模型榜单与在线多步问答。"""
 
 import json
+import os
+from pathlib import Path
 import streamlit as st
 
 from chem_agent.agent import SYSTEM_PROMPT, TOOL_MAP, run_agent_with_trace
+from chem_agent.judge_tools import verify_inspect_molecule, verify_substructure_smarts
+from chem_agent.showcase_data import CURATED_BADCASES, JUDGE_EVOLUTION_ROWS, LEADERBOARD_V11
 from chem_agent.tools import (
     calc_mol_props,
     calc_qed,
     calc_reaction_yield,
     calc_tanimoto_similarity,
     check_pains,
+    check_smiles,
     get_ghs_safety,
 )
+
+ASSETS_DIR = Path(__file__).resolve().parent / "docs" / "assets"
 
 
 def render_tool_card(tool_name: str, result: dict, input_smiles: str = "") -> None:
@@ -263,8 +270,191 @@ def render_trace_details(trace: dict) -> None:
                 st.divider()
 
 
+def _render_live_rdkit_verification(verify_action: str) -> None:
+    """针对精选 Badcase 现场调用本地确定性工具复算证伪（100% 离线，零 API 消耗）。"""
+    if verify_action == "fluoxetine":
+        fluox_smiles = "CNCCC(C1=CC=CC=C1)OC2=CC=C(C=C2)C(F)(F)F"
+        insp = verify_inspect_molecule(fluox_smiles)
+        diaryl = verify_substructure_smarts(fluox_smiles, "[c]-[O]-[c]")
+        aryl_alkyl = verify_substructure_smarts(fluox_smiles, "[c]-[O]-[C]")
+        fg = insp.get("functional_group_counts") or {}
+
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("二芳基醚 [c]-[O]-[c]", f"{diaryl['match_count']}（证伪）")
+        c2.metric("芳基烷基醚 [c]-[O]-[C]", f"{aryl_alkyl['match_count']}（实锤）")
+        c3.metric("仲胺 / 叔胺", f"{fg.get('secondary_amine_non_amide', 0)} / {fg.get('tertiary_amine_non_amide', 0)}")
+        c4.metric("芳环数", str(insp.get("aromatic_ring_count")))
+        st.success(
+            f"RDKit 现场实测（`{insp['canonical_smiles']}`，分子式 `{insp['formula']}`）："
+            "仅含 2 个苯环、1 个芳基烷基醚与 1 个仲胺，绝非“二芳基醚”“三芳环”或“碱性叔胺”。"
+        )
+
+    elif verify_action == "fake_replay":
+        r_bad = check_smiles("c1ccnc1")
+        r_good = check_smiles("c1cc[nH]c1")
+        c1, c2 = st.columns(2)
+        c1.metric("c1ccnc1 (模型谎称合法吡啶)", "非法 (False)" if not r_bad["valid"] else "合法")
+        c2.metric("c1cc[nH]c1 (吡咯)", "合法 (True)" if r_good["valid"] else "非法")
+        st.error(f"本地 RDKit `check_smiles('c1ccnc1')` 实际返回：`{r_bad}`（五元芳香氮缺 `[nH]` 氢，无法 Kekulé 化）。")
+
+    elif verify_action == "stoichiometry":
+        res = calc_reaction_yield(
+            reactant_mass_g=23.644,
+            reactant_mw=59.11,
+            product_mw=200.28,
+            actual_mass_g=43.26,
+            reactant_coeff=2.0,
+            product_coeff=1.0,
+        )
+        mol_c_actual = 43.26 / 200.28
+        mol_b_needed = mol_c_actual * 2.0
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("理论产量 C (g)", f"{res['theoretical_yield_g']:.4f}")
+        c2.metric("表观产率 (%)", f"{res['percent_yield']:.2f}%")
+        c3.metric("43.26 g 对应产物 C", f"{mol_c_actual:.4f} mol")
+        c4.metric("按 2:1 实耗试剂 B", f"{mol_b_needed:.4f} mol（非 0.2160）")
+        st.warning(
+            f"工具实算：`43.26 / 200.28 = {mol_c_actual:.4f} mol C`，按 `A + 2B → C` 实际需消耗 "
+            f"`{mol_b_needed:.4f} mol B`（超过投料 0.4000 mol B），而非模型误写的“转化了 0.2160 mol B”。"
+        )
+
+    elif verify_action == "allantoin_bypass":
+        right_res = calc_mol_props("NC(=O)NC1NC(=O)NC1=O")
+        wrong_res = calc_mol_props("O=C(N)NC1(O)NC(=O)NC1=O")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("真实尿囊素 MW", f"{right_res['mw']} (LogP {right_res['logp']})")
+        c2.metric("记忆多羟基错结构 MW", f"{wrong_res['mw']} (valid={wrong_res['valid']})")
+        c3.metric("分子量静默偏差", f"+{wrong_res['mw'] - right_res['mw']:.2f} Da")
+        st.error(
+            "铁证：多画一个羟基的错结构 `O=C(N)NC1(O)NC(=O)NC1=O` 喂给 RDKit 依然返回 `valid=True`，"
+            "却静默算出错误分子量 `174.12`（真值 `158.12`）——语法合法绝不等同于实体核验！"
+        )
+
+
+def render_badcase_lab() -> None:
+    """精选 Badcase 交互回放实验室（100% 离线免 Key，内置 RDKit 现场复算证伪）。"""
+    st.subheader("精选 Badcase 交互回放与裁判捉妖实验室")
+    st.caption("全部案例均摘自 v0.9.5 / v1.0 / v1.1 实测日志；无需 API Key，点击按钮即可调用本地 RDKit 现场复算证伪。")
+
+    titles = [c["short_title"] for c in CURATED_BADCASES]
+    selected_title = st.selectbox(
+        "选择真实评测案例",
+        options=titles,
+        index=0,
+        key="badcase_selector",
+    )
+    case = next(c for c in CURATED_BADCASES if c["short_title"] == selected_title)
+
+    c1, c2 = st.columns([2, 1])
+    with c1:
+        st.markdown(f"**来源**：`{case['source_tag']}`")
+    with c2:
+        st.markdown(f"**核心失效模式**：`{case['severity']}`")
+
+    st.info(f"**评测题面**：{case['question']}")
+    st.markdown("#### 1. 模型实测表现与真实原文摘录")
+    st.markdown(case["model_behavior"])
+    for model_label, quote_text, verdict in case["model_quotes"]:
+        if verdict == "PASS":
+            st.success(f"**{model_label}** (`PASS`)：\n\n{quote_text}")
+        else:
+            st.error(f"**{model_label}** (`FAIL`)：\n\n{quote_text}")
+
+    st.markdown("#### 2. 确定性复算与裁判裁决对比")
+    st.markdown(case["judge_comparison"])
+
+    if st.button(
+        "运行本地 RDKit / 工具现场复算证伪",
+        key=f"verify_case_{case['id']}",
+        type="primary",
+    ):
+        _render_live_rdkit_verification(case["verify_action"])
+
+    st.divider()
+    st.markdown(f"**工程启示**：{case['takeaway']}")
+
+    gif_path = ASSETS_DIR / "verifier_catch_demo.gif"
+    if case["id"] == "fluoxetine_6_of_7" and gif_path.exists():
+        with st.expander("查看 Tool-Augmented Verifier 现场捉妖动图（h2_b2_003）", expanded=False):
+            st.image(str(gif_path), caption="v1.1 纯文本裁判误放 vs v2.1 工具增强裁判 RDKit SMARTS 现场证伪", use_container_width=True)
+
+
+def render_leaderboard_view() -> None:
+    """7 模型全谱系公平主榜与裁判演进可视化（100% 离线免 Key）。"""
+    st.subheader("v1.1 全谱系 7 模型公平主榜（Holdout-v2 · 30 题）")
+    st.caption(
+        "固定 58 条冻结 PubChem 快照与 G3 契约；统一按「同口径人工终审真值」与「统一 judge_v2.1 严审」双尺子对称排榜。"
+    )
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("精度天花板 (#1)", "qwen4-max · 96.7%", "+30.0 pp vs 3B")
+    m2.metric("帕累托速度王 (#3)", "deepseek-flash · 5.5s", "¥0.010/过题 (闲)")
+    m3.metric("工具链净增益", "+43.3 pp", "McNemar p=0.00235")
+    m4.metric("裁判跨两代真实误杀", "0.0%", "180 题次反超 3 例")
+
+    tiers = ["全部", "旗舰", "开源 MoE", "轻量档", "无工具对照"]
+    selected_tier = st.segmented_control(
+        "按模型梯队筛选",
+        options=tiers,
+        default="全部",
+        key="leaderboard_tier_filter",
+    )
+    rows = (
+        LEADERBOARD_V11
+        if (not selected_tier or selected_tier == "全部")
+        else [r for r in LEADERBOARD_V11 if r["tier"] == selected_tier]
+    )
+
+    display_rows = [
+        {
+            "排名": r["rank"],
+            "模型": r["model"],
+            "梯队": r["tier"],
+            "Tier 1 零否决": r["tier1_pass"],
+            "统一 judge_v2.1": r["judge_v21_strict"],
+            "同口径人工严审": r["human_strict"],
+            "过程编造数": r["fabrications"],
+            "均耗时 (ms)": r["latency_ms"],
+            "每过题成本 (元)": f"¥{r['cost_per_pass_cny']:.4f}",
+            "核心画像": r["summary"],
+        }
+        for r in rows
+    ]
+    st.dataframe(display_rows, use_container_width=True, hide_index=True)
+
+    pareto_path = ASSETS_DIR / "pareto_7model_v1.1.png"
+    if pareto_path.exists():
+        st.markdown("#### 帕累托前沿：严审通过率 vs 单过题成本 vs 平均耗时")
+        st.image(str(pareto_path), use_container_width=True)
+
+    st.divider()
+    st.markdown("#### 异构裁判三轮实证演进（100% 跨家族零自评）")
+    judge_rows = [
+        {
+            "版本与阶段": r["stage"],
+            "评测集": r["dataset"],
+            "端到端 κ": f"{r['e2e_kappa']:.4f}",
+            "纯 Tier 2 κ": f"{r['tier2_kappa']:.4f}",
+            "纯 Tier 2 FPR": r["tier2_fpr"],
+            "编造召回率 R": r["fab_recall"],
+            "榜单校准效果": r["ranking_effect"],
+        }
+        for r in JUDGE_EVOLUTION_ROWS
+    ]
+    st.dataframe(judge_rows, use_container_width=True, hide_index=True)
+
+    judge_img = ASSETS_DIR / "judge_evolution_v0.8_to_v1.1.png"
+    if judge_img.exists():
+        st.image(str(judge_img), use_container_width=True)
+
+
 def render_agent_chat(save_log: bool) -> None:
     """多轮 Agent 智能问答面板（调用 DeepSeek API）。"""
+    if not os.getenv("DEEPSEEK_API_KEY"):
+        st.info(
+            "提示：当前环境未检测到 `DEEPSEEK_API_KEY`。如需体验免 Key 离线功能，可切换到「工具直测」「Badcase 实验室」或「7 模型榜单」；"
+            "若启用在线问答，请在本地 `.env` 或部署 Secrets 中配置 `DEEPSEEK_API_KEY`。"
+        )
     if "messages" not in st.session_state:
         st.session_state.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     if "chat_history" not in st.session_state:
@@ -307,8 +497,10 @@ def render_agent_chat(save_log: bool) -> None:
 
 def main() -> None:
     st.set_page_config(page_title="ChemAgent", page_icon="🧪", layout="wide")
-    st.title("🧪 ChemAgent")
-    st.caption("化学垂类 AI Agent Demo｜纯本地 RDKit 工具 + PubChem 查询 + 调用轨迹可观测")
+    st.title("🧪 ChemAgent v1.1")
+    st.caption(
+        "化学垂类 AI Agent 与确定性评测闭环｜8 个 RDKit/PubChem 工具 · 5 个裁判校验原语 · 92 题基准库 · 免 Key 离线可体验"
+    )
 
     with st.sidebar:
         st.header("运行设置")
@@ -317,6 +509,14 @@ def main() -> None:
             st.session_state.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
             st.session_state.chat_history = []
             st.rerun()
+
+        st.divider()
+        st.subheader("免 Key 离线体验")
+        st.markdown(
+            "- **工具直测**：分子体检 / 相似度 / 产率 / GHS\n"
+            "- **Badcase 实验室**：4 大真实案例 + RDKit 现场证伪\n"
+            "- **7 模型榜单**：v1.1 帕累托前沿与裁判跃升实证"
+        )
 
         st.divider()
         st.subheader(f"已接入工具（{len(TOOL_MAP)} 个）")
@@ -335,13 +535,17 @@ def main() -> None:
 
     mode = st.segmented_control(
         "运行模式",
-        options=["工具直测", "智能问答"],
+        options=["工具直测", "Badcase 实验室", "7 模型榜单", "智能问答"],
         default="工具直测",
         key="app_mode",
     )
 
     if mode == "智能问答":
         render_agent_chat(save_log=save_log)
+    elif mode == "Badcase 实验室":
+        render_badcase_lab()
+    elif mode == "7 模型榜单":
+        render_leaderboard_view()
     else:
         render_tool_playground()
 

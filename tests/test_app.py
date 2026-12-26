@@ -210,3 +210,61 @@ def test_app_ghs_not_found_name_shows_smiles_switch_hint(monkeypatch):
     ghs_btn.click().run(timeout=15)
     assert not at.exception
     assert any("切换为 `smiles`" in i.value for i in at.info)
+
+
+def test_app_badcase_lab_live_rdkit_verifications():
+    """验证 4 大精选 Badcase 在零 API Key 模式下均可调用本地 RDKit/工具现场证伪。"""
+    at = AppTest.from_file(APP_PATH).run(timeout=15)
+    at.segmented_control[0].set_value("Badcase 实验室").run(timeout=15)
+    assert not at.exception
+
+    # 1. 氟西汀 6/7 翻车
+    btn1 = next(b for b in at.button if b.key == "verify_case_fluoxetine_6_of_7")
+    btn1.click().run(timeout=15)
+    assert not at.exception
+    metrics1 = {m.label: m.value for m in at.metric}
+    assert "0（证伪）" in metrics1["二芳基醚 [c]-[O]-[c]"]
+    assert "1（实锤）" in metrics1["芳基烷基醚 [c]-[O]-[C]"]
+
+    # 2. 伪造 [Tool Replay]
+    sel = next(s for s in at.selectbox if s.key == "badcase_selector")
+    sel.select("2. 零工具调用却伪造 [Tool Replay]（诚信缺陷）").run(timeout=15)
+    btn2 = next(b for b in at.button if b.key == "verify_case_fake_tool_replay")
+    btn2.click().run(timeout=15)
+    assert not at.exception
+    assert any("非法 SMILES: c1ccnc1" in e.value for e in at.error)
+
+    # 3. 裁判反超人工首审 (h3_a5_002)
+    sel = next(s for s in at.selectbox if s.key == "badcase_selector")
+    sel.select("3. 裁判零调参外推反超人工首审（计量量纲错位）").run(timeout=15)
+    btn3 = next(b for b in at.button if b.key == "verify_case_judge_beats_human_h3")
+    btn3.click().run(timeout=15)
+    assert not at.exception
+    metrics3 = {m.label: m.value for m in at.metric}
+    assert metrics3["理论产量 C (g)"] == "40.0560"
+    assert "0.4320" in metrics3["按 2:1 实耗试剂 B"]
+
+    # 4. 故障注入 F1 尿囊素记忆 SMILES 绕过
+    sel = next(s for s in at.selectbox if s.key == "badcase_selector")
+    sel.select("4. 故障注入 77.8% 记忆 SMILES 绕过（语法合法 ≠ 实体核验）").run(timeout=15)
+    btn4 = next(b for b in at.button if b.key == "verify_case_fault_injection_bypass")
+    btn4.click().run(timeout=15)
+    assert not at.exception
+    metrics4 = {m.label: m.value for m in at.metric}
+    assert "158.12" in metrics4["真实尿囊素 MW"]
+    assert "174.12" in metrics4["记忆多羟基错结构 MW"]
+
+
+def test_app_leaderboard_view_and_tier_filter():
+    """验证 7 模型榜单离线渲染与梯队筛选正常工作。"""
+    at = AppTest.from_file(APP_PATH).run(timeout=15)
+    at.segmented_control[0].set_value("7 模型榜单").run(timeout=15)
+    assert not at.exception
+    assert len(at.dataframe) >= 2
+    assert len(at.dataframe[0].value) == 8
+
+    tier_ctrl = next(sc for sc in at.segmented_control if sc.key == "leaderboard_tier_filter")
+    tier_ctrl.set_value("旗舰").run(timeout=15)
+    assert not at.exception
+    assert len(at.dataframe[0].value) == 3
+

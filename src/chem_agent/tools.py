@@ -94,32 +94,38 @@ def _atomic_write_snapshot(path: Path, entries: dict[str, dict]) -> None:
 
 
 @contextmanager
-def pubchem_snapshot(snapshot_path: str | Path, mode: str = "replay"):
-    """PubChem 请求录制/回放上下文管理器（也支持离线 Mock 故障注入）。
+def pubchem_snapshot(snapshot_path: str | Path | dict[str, dict], mode: str = "replay"):
+    """PubChem 请求录制/回放上下文管理器（也支持离线 Mock 故障注入与序列回放）。
 
     mode:
       - "off": 直连网络（不读写快照）
-      - "replay": 严格只读回放，未命中直接抛 PubChemSnapshotMissError
+      - "replay": 严格只读回放，未命中直接抛 PubChemSnapshotMissError（若快照显式含 "__default__" 键则走默认回放）
       - "record": 总是发真实请求并写入/更新快照文件
       - "record_or_replay": 命中则回放，未命中则请求并补录进快照文件
     """
     if mode not in {"off", "replay", "record", "record_or_replay"}:
         raise ValueError(f"不支持的 PubChem 快照模式: {mode!r}")
     if mode == "off":
-        yield {"mode": "off", "hits": 0, "misses": 0, "recorded": 0}
+        yield {"mode": "off", "hits": 0, "misses": 0, "recorded": 0, "fallback_hits": 0}
         return
 
-    path = Path(snapshot_path)
+    path: Path | None = None
     entries: dict[str, dict] = {}
-    if path.exists():
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise ValueError(f"PubChem 快照文件格式非法（需为 JSON 对象）: {path}")
-        entries = raw
-    elif mode == "replay":
-        raise FileNotFoundError(f"PubChem 严格回放快照不存在: {path}")
+    if isinstance(snapshot_path, dict):
+        if mode != "replay":
+            raise ValueError("内存 dict 快照仅支持 mode='replay'")
+        entries = dict(snapshot_path)
+    else:
+        path = Path(snapshot_path)
+        if path.exists():
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError(f"PubChem 快照文件格式非法（需为 JSON 对象）: {path}")
+            entries = raw
+        elif mode == "replay":
+            raise FileNotFoundError(f"PubChem 严格回放快照不存在: {path}")
 
-    stats = {"mode": mode, "hits": 0, "misses": 0, "recorded": 0}
+    stats = {"mode": mode, "hits": 0, "misses": 0, "recorded": 0, "fallback_hits": 0}
     state = {
         "mode": mode,
         "path": path,
@@ -127,6 +133,7 @@ def pubchem_snapshot(snapshot_path: str | Path, mode: str = "replay"):
         "dirty": False,
         "since_flush": 0,
         "stats": stats,
+        "seq_cursors": {},
         "lock": threading.Lock(),
     }
     token = _PUBCHEM_SNAPSHOT_CTX.set(state)
@@ -135,7 +142,7 @@ def pubchem_snapshot(snapshot_path: str | Path, mode: str = "replay"):
     finally:
         _PUBCHEM_SNAPSHOT_CTX.reset(token)
         with state["lock"]:
-            if state["dirty"] and mode in {"record", "record_or_replay"}:
+            if state["dirty"] and path is not None and mode in {"record", "record_or_replay"}:
                 _atomic_write_snapshot(path, entries)
                 state["dirty"] = False
                 state["since_flush"] = 0
@@ -148,12 +155,32 @@ def _pubchem_request(method: str, url: str, *, data: dict | None = None, timeout
 
     if ctx is not None:
         with ctx["lock"]:
-            if ctx["mode"] in {"replay", "record_or_replay"} and key in ctx["entries"]:
-                ctx["stats"]["hits"] += 1
-                entry = dict(ctx["entries"][key])
-            elif ctx["mode"] == "replay":
-                ctx["stats"]["misses"] += 1
-                raise PubChemSnapshotMissError(f"PubChem 严格回放未命中（禁止静默触网）: {key}")
+            raw_entry = None
+            lookup_key = key
+            if ctx["mode"] in {"replay", "record_or_replay"}:
+                if key in ctx["entries"]:
+                    ctx["stats"]["hits"] += 1
+                    raw_entry = ctx["entries"][key]
+                elif "__default__" in ctx["entries"]:
+                    ctx["stats"]["hits"] += 1
+                    ctx["stats"]["fallback_hits"] += 1
+                    raw_entry = ctx["entries"]["__default__"]
+                    lookup_key = "__default__"
+                elif ctx["mode"] == "replay":
+                    ctx["stats"]["misses"] += 1
+                    raise PubChemSnapshotMissError(f"PubChem 严格回放未命中（禁止静默触网）: {key}")
+            if raw_entry is not None:
+                if (
+                    isinstance(raw_entry, dict)
+                    and isinstance(raw_entry.get("sequence"), list)
+                    and raw_entry["sequence"]
+                ):
+                    seq = raw_entry["sequence"]
+                    idx = ctx["seq_cursors"].get(lookup_key, 0)
+                    entry = dict(seq[min(idx, len(seq) - 1)])
+                    ctx["seq_cursors"][lookup_key] = idx + 1
+                else:
+                    entry = dict(raw_entry)
             else:
                 entry = None
         if entry is not None:

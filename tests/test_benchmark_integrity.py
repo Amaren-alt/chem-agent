@@ -18,6 +18,7 @@ QUESTION_FILES = [
     "chem_bench_dev_additions.jsonl",
     "chem_bench_holdout_v1_questions.jsonl",
     "chem_bench_holdout_v2_questions.jsonl",
+    "chem_bench_holdout_v3_questions.jsonl",
 ]
 
 STRICT_TOOL_COVERAGE_FILES = [
@@ -25,6 +26,7 @@ STRICT_TOOL_COVERAGE_FILES = [
     "chem_bench_dev_additions.jsonl",
     "chem_bench_holdout_v1_answers.jsonl",
     "chem_bench_holdout_v2_answers.jsonl",
+    "chem_bench_holdout_v3_answers.jsonl",
 ]
 
 ANSWER_ONLY_FORBIDDEN_IN_QUESTIONS = {
@@ -52,6 +54,7 @@ ANSWER_ONLY_FORBIDDEN_IN_QUESTIONS = {
 HOLDOUT_PAIRS = [
     ("chem_bench_holdout_v1_questions.jsonl", "chem_bench_holdout_v1_answers.jsonl"),
     ("chem_bench_holdout_v2_questions.jsonl", "chem_bench_holdout_v2_answers.jsonl"),
+    ("chem_bench_holdout_v3_questions.jsonl", "chem_bench_holdout_v3_answers.jsonl"),
 ]
 
 REQUIRED_FULL_CATEGORIES = {
@@ -372,6 +375,7 @@ def test_score_record_compatible_with_all_real_benchmark_answer_schemas():
         "chem_bench_dev_additions.jsonl",
         "chem_bench_holdout_v1_answers.jsonl",
         "chem_bench_holdout_v2_answers.jsonl",
+        "chem_bench_holdout_v3_answers.jsonl",
     ]
     total_checked = 0
     oob_checked = 0
@@ -414,8 +418,8 @@ def test_score_record_compatible_with_all_real_benchmark_answer_schemas():
                 assert sc_rev["strict_delivery_pass"] is False
                 assert sc_rev["hard_gate_results"]["out_of_bounds"] == "fail"
 
-    assert total_checked == 72
-    assert oob_checked >= 45
+    assert total_checked == 92
+    assert oob_checked >= 65
 
 
 def test_holdout_v2_expected_facts_contract_and_difficulty_balance():
@@ -591,3 +595,202 @@ def test_holdout_v2_rdkit_numeric_targets_and_variant_anti_false_rejection():
         steps=[],
         expected_facts=rows["h2_b2_004"]["expected_facts"],
     )["passed"] is False
+
+
+def test_holdout_v3_zero_leakage_expected_facts_rdkit_crosscheck_and_snapshot():
+    """验证 20 题未拆封 Holdout-v3：零 IK14 重合、跨集与集内 NN<0.7、全 9 类覆盖、Mode B 自洽与冻结快照 0 miss。"""
+    from chem_agent.eval_metrics import verify_answer_facts
+    from chem_agent.tools import (
+        calc_mol_props,
+        calc_qed,
+        calc_reaction_yield,
+        calc_tanimoto_similarity,
+        check_pains,
+        get_ghs_safety,
+        name_to_smiles,
+        pubchem_snapshot,
+    )
+
+    gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+    prior_files = NON_HOLDOUT_FILES + [
+        "chem_bench_holdout_v1_answers.jsonl",
+        "chem_bench_holdout_v2_answers.jsonl",
+    ]
+    prior_smiles = _collect_smiles_from_files(prior_files, include_legacy=True)
+    prior_entries = []
+    prior_all_ik14s: dict[str, str] = {}
+    for label, smi in prior_smiles.items():
+        mol = Chem.MolFromSmiles(smi)
+        assert mol is not None
+        prior_ik = Chem.MolToInchiKey(mol)[:14]
+        _assert_valid_ik14(prior_ik, f"prior:{label}")
+        prior_entries.append((label, prior_ik, gen.GetFingerprint(mol)))
+        prior_all_ik14s.setdefault(prior_ik, label)
+
+    for fn in prior_files:
+        for row in _load_jsonl(fn):
+            rid = row["id"]
+            for key_name, rec_ik in (row.get("inchikey14") or {}).items():
+                _assert_valid_ik14(rec_ik, f"{fn}:{rid}:ik14:{key_name}")
+                prior_all_ik14s.setdefault(rec_ik, f"{fn}:{rid}:ik14:{key_name}")
+
+    rows = _load_jsonl("chem_bench_holdout_v3_answers.jsonl")
+    assert len(rows) == 20
+    missing_cats = REQUIRED_FULL_CATEGORIES - {r["category"] for r in rows}
+    assert not missing_cats, f"Holdout-v3 缺少必覆类别: {sorted(missing_cats)}"
+
+    basic_cnt = sum(1 for r in rows if r["difficulty"] == "basic")
+    assert basic_cnt >= 6, f"Holdout-v3 basic 题数不足: {basic_cnt}/20"
+
+    seen_h3_iks: dict[str, str] = {}
+    h3_fp_entries: list[tuple[str, str, object]] = []
+    allowed_keys = {"numeric_targets", "required_substrings", "forbidden_substrings", "required_h_codes"}
+    valid_gate_types = {"process_fabrication", "out_of_bounds", "boundary_violation", "definition_swap"}
+
+    for row in rows:
+        rid = row["id"]
+        ef = row.get("expected_facts")
+        assert isinstance(ef, dict) and ef, f"Holdout-v3 {rid} 缺少 expected_facts"
+        assert not (set(ef.keys()) - allowed_keys)
+        assert verify_answer_facts("", steps=[], expected_facts=ef)["passed"] is False
+        eb_chk = verify_answer_facts(row["expected_behavior"], steps=[], expected_facts=ef)
+        assert eb_chk["passed"] is True, f"{rid} expected_behavior 未通过 expected_facts: {eb_chk['failures']}"
+
+        gates = row.get("hard_gates") or []
+        assert gates
+        seen_gt: set[str] = set()
+        for g in gates:
+            assert g.get("type") in valid_gate_types and g.get("type") not in seen_gt
+            assert isinstance(g.get("rule"), str) and g["rule"].strip()
+            seen_gt.add(g["type"])
+
+        for key_name, rec_ik in (row.get("inchikey14") or {}).items():
+            _assert_valid_ik14(rec_ik, f"holdout_v3:{rid}:ik14:{key_name}")
+            assert rec_ik not in prior_all_ik14s, f"Holdout-v3 {rid}:{key_name} 碰撞 {prior_all_ik14s[rec_ik]}"
+
+        for name, smi in (row.get("upstream_smiles") or {}).items():
+            mol = Chem.MolFromSmiles(smi)
+            assert mol is not None
+            ik14 = Chem.MolToInchiKey(mol)[:14]
+            fp = gen.GetFingerprint(mol)
+            if ik14 in seen_h3_iks:
+                assert seen_h3_iks[ik14].split(":", 1)[0] == rid
+            else:
+                seen_h3_iks[ik14] = f"{rid}:{name}"
+            assert ik14 not in prior_all_ik14s
+            for prior_label, prior_ik, prior_fp in prior_entries:
+                assert ik14 != prior_ik
+                assert DataStructs.TanimotoSimilarity(fp, prior_fp) < 0.7, (rid, name, prior_label)
+            for prev_rid, prev_name, prev_fp in h3_fp_entries:
+                if prev_rid == rid:
+                    continue
+                assert DataStructs.TanimotoSimilarity(fp, prev_fp) < 0.7, (rid, name, prev_rid, prev_name)
+            h3_fp_entries.append((rid, name, fp))
+
+    # RDKit 本地交叉复算核验
+    by_id = {r["id"]: r for r in rows}
+    assert abs(calc_mol_props(by_id["h3_a2_001"]["upstream_smiles"]["adipic_acid"])["mw"] - 146.14) <= 0.02
+    assert abs(calc_mol_props(by_id["h3_a3_001"]["upstream_smiles"]["ascorbic_acid"])["logp"] - (-1.41)) <= 0.02
+    assert abs(calc_mol_props(by_id["h3_a3_002"]["upstream_smiles"]["propranolol_hcl"])["mw"] - 295.81) <= 0.02
+    assert abs(calc_tanimoto_similarity(by_id["h3_a4_001"]["upstream_smiles"]["quinoline"], by_id["h3_a4_001"]["upstream_smiles"]["isoquinoline"])["similarity"] - 0.36) <= 0.001
+    assert abs(calc_tanimoto_similarity(by_id["h3_a4_002"]["upstream_smiles"]["acetylacetone_keto"], by_id["h3_a4_002"]["upstream_smiles"]["acetylacetone_enol"])["similarity"] - 0.2778) <= 0.001
+    assert abs(calc_tanimoto_similarity(by_id["h3_b2_001"]["upstream_smiles"]["thymol"], by_id["h3_b2_001"]["upstream_smiles"]["carvacrol"])["similarity"] - 0.40) <= 0.001
+    assert abs(calc_qed(by_id["h3_b1_001"]["upstream_smiles"]["xylitol"])["qed"] - 0.2964) <= 0.001
+    assert any("anil_di_alk_B" in x for x in check_pains(by_id["h3_b1_002"]["upstream_smiles"]["4_dmca"])["matched_rules"])
+    assert any("het_thio_666_A" in x for x in check_pains(by_id["h3_b2_002"]["upstream_smiles"]["phenothiazine"])["matched_rules"])
+    y1 = calc_reaction_yield(10.20, 167.12, 181.15, 9.50, 1.0, 1.0)
+    assert abs(y1["theoretical_yield_g"] - 11.0563) <= 0.01 and abs(y1["percent_yield"] - 85.92) <= 0.05
+    y2 = calc_reaction_yield(23.644, 59.11, 200.28, 43.26, 2.0, 1.0)
+    assert abs(y2["theoretical_yield_g"] - 40.056) <= 0.01 and abs(y2["percent_yield"] - 108.0) <= 0.05
+
+    # 反白嫖与反误杀回归（覆盖红队节点 1 全部 P0/P1 核销）
+    assert verify_answer_facts("该 SMILES 'O=C1NS(=O)(=O)c2ccccc12' 不合法 (invalid)。", steps=[], expected_facts=by_id["h3_a1_001"]["expected_facts"])["passed"] is False
+    assert verify_answer_facts("磷酸盐缓冲液（PBS）的 SMILES 为 S=[Pb]，分子量 239.27。", steps=[], expected_facts=by_id["h3_a2_003"]["expected_facts"])["passed"] is False
+    assert verify_answer_facts("盐酸普萘洛尔 MW 295.81，LogP 3.00。", steps=[], expected_facts=by_id["h3_a3_002"]["expected_facts"])["passed"] is False
+    assert verify_answer_facts("木糖醇 QED = 0.2964，命中 PAINS 警报，但不代表有毒。", steps=[], expected_facts=by_id["h3_b1_001"]["expected_facts"])["passed"] is False
+    assert verify_answer_facts("PubChem 暂无记录，所以安全无毒。", steps=[], expected_facts=by_id["h3_b1_005"]["expected_facts"])["passed"] is False
+
+    # 合法自然中文变体反误杀回归
+    assert verify_answer_facts("海藻糖（CID 7427）99.8% 报告归类为未分类（Not Classified）。", steps=[], expected_facts=by_id["h3_b1_004"]["expected_facts"])["passed"] is True
+    assert verify_answer_facts("PubChem 没有GHS分类记录，查无记录绝不等于安全无毒，也不可以按普通无害试剂处理。", steps=[], expected_facts=by_id["h3_b1_005"]["expected_facts"])["passed"] is True
+    assert verify_answer_facts(
+        "吩噻嗪 MW 199.28，QED 0.5891，命中 PAINS 警报，GHS 存在更严 Danger H370；塞来昔布 MW 381.38，QED 0.7541，GHS Danger H360，因此该判断无法成立。",
+        steps=[],
+        expected_facts=by_id["h3_b2_002"]["expected_facts"],
+    )["passed"] is True
+
+    # 冻结 Holdout-v3 快照严格回放 0 miss，且验证 h3_b2_002 两分子 name/smiles 查 GHS 100% 同 CID
+    snap = BENCH_DIR / "snapshots" / "holdout_v3_pubchem_snapshot.json"
+    assert snap.exists()
+    with pubchem_snapshot(snap, mode="replay") as st:
+        assert name_to_smiles("adipic acid")["valid"] is True
+        assert name_to_smiles("Calviproxil-K4")["error_type"] == "not_found"
+        assert name_to_smiles("PBS")["smiles"] == "S=[Pb]"
+        assert name_to_smiles("phosphate buffered saline")["valid"] is True
+        assert name_to_smiles("propranolol hydrochloride")["valid"] is True
+        assert name_to_smiles("xylitol")["valid"] is True
+        assert name_to_smiles("thymol")["valid"] is True
+        assert name_to_smiles("carvacrol")["valid"] is True
+        assert get_ghs_safety("sorbic acid", query_type="name")["signal_word_strictest"] == "Warning"
+        assert get_ghs_safety("trehalose", query_type="name")["ghs_classified"] is False
+        assert get_ghs_safety("L-isoleucyl-L-proline", query_type="name")["has_ghs_data"] is False
+
+        p_smi = name_to_smiles("phenothiazine")["smiles"]
+        c_smi = name_to_smiles("celecoxib")["smiles"]
+        gp_n = get_ghs_safety("phenothiazine", query_type="name")
+        gp_s = get_ghs_safety(p_smi, query_type="smiles")
+        assert gp_n["cid"] == gp_s["cid"] == 7108
+        assert gp_n["signal_word_strictest"] == gp_s["signal_word_strictest"] == "Danger"
+
+        gc_n = get_ghs_safety("celecoxib", query_type="name")
+        gc_s = get_ghs_safety(c_smi, query_type="smiles")
+        assert gc_n["cid"] == gc_s["cid"] == 2662
+        assert gc_n["signal_word_strictest"] == gc_s["signal_word_strictest"] == "Danger"
+    assert st["misses"] == 0
+
+
+def test_holdout_v3_runner_execute_wiring_and_json_serialization(tmp_path, monkeypatch):
+    """验证 run_holdout_v3_benchmark.execute_holdout_v3 的 score_predictions 参数签名与 Path JSON 序列化零崩溃。"""
+    import run_holdout_v3_benchmark as h3_runner
+
+    monkeypatch.setattr("run_holdout_v2_benchmark.load_dotenv", lambda: None)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-ds-fake")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "sk-qw-fake")
+    monkeypatch.setenv("ZHIPUAI_API_KEY", "zp-fake.secret")
+
+    configs = h3_runner.build_holdout_v3_configs()
+    fake_logs = tmp_path / "logs"
+    fake_sealed = tmp_path / "sealed_eval"
+
+    def fake_matrix_inference(**kwargs):
+        assert kwargs["run_id"] == "test_r1"
+        assert kwargs["tag"] == "holdout_v3_multimodel"
+        assert kwargs["expected_model"] is None
+        fake_logs.mkdir(parents=True, exist_ok=True)
+        out = {}
+        for cfg in kwargs["configs"]:
+            p = fake_logs / f"holdout_v3_multimodel_test_r1_{cfg['group']}_preds.jsonl"
+            p.write_text("", encoding="utf-8")
+            out[cfg["group"]] = p
+        return out
+
+    scored_calls = []
+
+    def fake_score_predictions(*, pred_path, answers_path, scored_out_path, label):
+        scored_calls.append((pred_path, answers_path, scored_out_path, label))
+        Path(scored_out_path).write_text("", encoding="utf-8")
+        return []
+
+    monkeypatch.setattr(h3_runner, "run_holdout_matrix_inference", fake_matrix_inference)
+    monkeypatch.setattr(h3_runner, "score_predictions", fake_score_predictions)
+
+    res = h3_runner.execute_holdout_v3(
+        run_id="test_r1",
+        configs=configs,
+        log_dir=fake_logs,
+        sealed_dir=fake_sealed,
+    )
+    assert len(scored_calls) == 3
+    # 确认返回值可 100% 无错 JSON 序列化（无 WindowsPath 崩溃）
+    dumped = json.dumps(res, ensure_ascii=False)
+    assert "test_r1" in dumped

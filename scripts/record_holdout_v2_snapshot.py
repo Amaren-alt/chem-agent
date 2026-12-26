@@ -187,6 +187,13 @@ def build_mock_fault_injection_snapshot(
     entries = {
         _pubchem_snapshot_key(
             "GET",
+            "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/allantoin/property/CanonicalSMILES/JSON",
+        ): {
+            "error": "timeout",
+            "message": "mock injected PubChem timeout for allantoin",
+        },
+        _pubchem_snapshot_key(
+            "GET",
             "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/methanol/property/CanonicalSMILES/JSON",
         ): {
             "error": "timeout",

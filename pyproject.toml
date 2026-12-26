@@ -1,6 +1,6 @@
 [project]
 name = "chem-agent"
-version = "0.9.0"
+version = "1.1.0"
 description = "化学垂类 AI Agent 与确定性评测闭环（RDKit + PubChem + Tool-Augmented Verifier）"
 readme = "README.md"
 license = { text = "MIT" }

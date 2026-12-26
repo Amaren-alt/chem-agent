@@ -888,3 +888,32 @@ def test_run_calibration_multithreaded_workers_propagate_pubchem_snapshot(monkey
             enable_verifier_tools=False,
             client_factory=_factory,
         )
+
+    # --score-only 模式：无需 *_reviewed.jsonl 即可独立盲审评分并落盘 score_summary.json
+    (tmp_path / "exp_r1_minimax_m4_g3_scored.jsonl").write_text(
+        json.dumps(
+            _make_scored_record(
+                qid="h2_mm1",
+                provider="minimax",
+                profile_id="minimax-m4-high",
+                group="minimax_m4_g3",
+            ),
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rep_so = run_calibration(
+        sealed_dir=tmp_path,
+        source_tag="exp",
+        source_run_id="r1",
+        groups=("minimax_m4_g3",),
+        judge_run_id="so1",
+        score_only=True,
+        workers=1,
+        client_factory=lambda _p: _FakeClient(lambda _kw: _make_fake_response(ok_json, model=_p.model_id)),
+    )
+    assert rep_so["score_only"] is True
+    assert rep_so["calibration"] is None
+    assert rep_so["score_summary_by_group"]["minimax_m4_g3"]["strict_delivery_pass"] == 1
+    assert (tmp_path / "holdout_v2_tier3_judge_so1_score_summary.json").exists()

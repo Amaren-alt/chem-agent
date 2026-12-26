@@ -1,6 +1,19 @@
 # Changelog
 
-本文档记录 ChemAgent 从 v0.1 原型到 v0.9 工具增强型裁判闭环的完整演进历程。各版本量化评测报告均完整留存于 [`benchmark/`](benchmark/) 目录。
+本文档记录 ChemAgent 从 v0.1 原型到 v1.1 7 模型全谱系主榜的完整演进历程。各版本量化评测报告均完整留存于 [`benchmark/`](benchmark/) 目录。
+
+## v1.1 — 7 模型全谱系 `Holdout-v2` 公平主榜与帕累托前沿分析（2026-12-26）
+
+- 接入 4 个新模型配置（`qwen4-max-high`、`glm-5.4-high`、`minimax-m4-high` 及已有 `qwen3.8-flash-thinking`），补齐 `DEFAULT_HETEROGENEOUS_JUDGE_MAP["minimax"]`，`run_holdout_v2_benchmark.py` 新增 `--suite expansion4`，`run_judge_calibration.py` 新增 `--score-only` 模式，离线全量回归保持 **`138 passed`**。
+- 4 家新模型全部一次通过 `scripts/probe_models.py` 轻量协议探针（`0.123 元`），并在固定 30 题 `Holdout-v2` 上以 `latin_rotate` 跑完 120 题次扩跑（`run_id=20261226_exp4`，120/120 `ok`，耗时 21m32s，实测总费 `5.104 元`）与 `judge_v2.1_tool_augmented` 全量跨家族盲审（120/120 `ok`，248 次工具调用，闲时 `1.925 元`）+ 全 7 模型同口径人工终审对齐。
+- **7 模型公平同口径主榜**（详见 [`benchmark/EVAL_REPORT_v1.1_holdout_v2_7model_spectrum.md`](benchmark/EVAL_REPORT_v1.1_holdout_v2_7model_spectrum.md)）：`qwen4-max` **`29/30 (96.7%)`** > `MiniMax-M4` **`27/30 (90.0%)`** > `deepseek-flash` **`26/30 (86.7%, 5.5s 全榜最快 / 0.010 元每过题帕累托王者)`** > `glm-5.4` **`25/30 (83.3%, 较 5.3 编造降 86% 但路由降 4 题)`** > `glm-5.3-flash` **`23/30 (76.7%)`** = `qwen3.8-flash` **`23/30 (76.7%)`** > `qwen4-35b-a3b` **`20/30 (66.7%)`** >> `deepseek_no_tool` **`13/30 (43.3%)`**；同时在 4 个全新模型（120 题）上第三次验证 `judge_v2.1` 泛化能力（端到端 `κ = 0.8889` / 一致率 `97.5%`，纯 Tier 2 `κ = 0.7857`，`process_fabrication` `R = 80.0% / F1 = 0.8421`）。
+
+## v1.0 — 离线 Mock 故障注入专项 + `Holdout-v3` 样本外零调参独立复验（2026-12-26）
+
+- **阶段 A1（Fail-Closed 离线故障注入专项）**：升级 `pubchem_snapshot()` 支持 `sequence` 序列回放、内存 `dict` 回放与 opt-in `__default__` 全站断网兜底；新增 6 场景离线故障集 `benchmark/chem_bench_fault_injection.jsonl`、`scripts/run_fault_injection_eval.py` 与 `tests/test_fault_injection.py`。完成 3 模型 × 6 场景（18 题次，0.155 元）实测并归档 [`benchmark/EVAL_REPORT_v0.9.5_fault_injection_fail_closed.md`](benchmark/EVAL_REPORT_v0.9.5_fault_injection_fail_closed.md)：瞬时恢复率 `3/3 (100%)`，但持续故障下 `7/9 (77.8%)` 触发“记忆 SMILES 绕过下游工具”。
+- **阶段 A2（`Holdout-v3` 20 题建库 + 零调参双裁判样本外复验）**：新建全 9 类覆盖、0 `InChIKey-14` 重合（跨集最大近邻 `0.5143`）、通过红队节点 1 `PASS` 的 20 题 `Holdout-v3`（全库达 **92 题** + 6 故障场景，离线单测达 **`138 passed`**），录制冻结 25 条 `holdout_v3_pubchem_snapshot.json`。
+- 零调参跑完三模型 60 题次盲测（`run_id=20261226_h3_r1`，闲时 0.327 元）并冻结人工金标准：跨 `Holdout-v2 + Holdout-v3`（50 题）100% 复现三模型正交失分画像（DeepSeek `90%` / `0` 编造；GLM `80%` / `50/50` 路由零失误但 4 编造；Qwen4 `80%` / 2 编造含百里香酚-香芹酚 IUPAC 互换）。
+- 零调参跑完 120 题次双裁判外推对比（`judge_v1.1` vs `judge_v2.1_tool_augmented`，闲时合计 1.214 元，120/120 零报错）：`judge_v2.1` 纯 Tier 2 `κ = 0.6978` / `FPR = 33.3%` 与 `Holdout-v2`（`0.7049` / `33.3%`）几乎零漂移，`process_fabrication` 召回率达 `66.7%`，再次修复纯文本抹平冠亚军的榜单失真；且唯一 1 例 `FN`（`qwen4_g3/h3_a5_002`）经复核为首轮人工漏检的确定性计量错误（跨两代 180 题次累计真实误杀率 **`0.0%`**，复核后真值纯 Tier 2 `κ = 0.8140` / `R = 71.4%`）。详见 [`benchmark/EVAL_REPORT_v1.0_holdout_v3_replication.md`](benchmark/EVAL_REPORT_v1.0_holdout_v3_replication.md)。
 
 ## v0.9 — Tool-Augmented Verifier 全量 120 题校准（2026-12-26）
 

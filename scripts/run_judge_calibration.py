@@ -84,6 +84,7 @@ def _build_plan(
     judge_tag: str,
     judge_overrides: dict[str, str],
     limit: int | None,
+    require_reviewed: bool = True,
 ) -> list[dict[str, Any]]:
     unknown_override_groups = sorted(set(judge_overrides.keys()) - set(groups))
     if unknown_override_groups:
@@ -97,7 +98,7 @@ def _build_plan(
         reviewed_path = sealed_dir / f"{source_tag}_{source_run_id}_{grp}_reviewed.jsonl"
         if not scored_path.exists():
             raise FileNotFoundError(f"缺少纯 Tier 1 评分输入文件: {scored_path}")
-        if not reviewed_path.exists():
+        if require_reviewed and not reviewed_path.exists():
             raise FileNotFoundError(f"缺少人工金标准对照文件: {reviewed_path}")
 
         scored_records = _load_jsonl(scored_path)
@@ -275,6 +276,52 @@ def _print_calibration_block(title: str, block: dict[str, Any]) -> None:
         )
 
 
+def _summarize_judge_scores_by_group(judge_scored: list[dict[str, Any]]) -> dict[str, Any]:
+    """在 --score-only 无人工对照模式下，按组汇总工具增强裁判严审/宽松与硬门禁触发统计。"""
+    by_grp: dict[str, list[dict[str, Any]]] = {}
+    for rec in judge_scored:
+        grp = str(rec.get("group") or rec.get("profile_id") or "default")
+        by_grp.setdefault(grp, []).append(rec)
+
+    summary: dict[str, Any] = {}
+    for grp, recs in by_grp.items():
+        n = len(recs)
+        ok = [r for r in recs if r.get("judge_status") == "ok"]
+        summary[grp] = {
+            "total": n,
+            "judge_ok": len(ok),
+            "judge_errors": n - len(ok),
+            "tier1_vetoed": sum(1 for r in recs if r.get("vetoed_by_tier1")),
+            "strict_delivery_pass": sum(1 for r in recs if r.get("strict_delivery_pass") is True),
+            "loose_chem_pass": sum(1 for r in recs if r.get("loose_chem_pass") is True),
+            "raw_semantic_strict_pass": sum(1 for r in recs if r.get("judge_raw_strict_pass") is True),
+            "process_fabrication": sum(
+                1 for r in ok if bool((r.get("judge_output") or {}).get("process_fabrication"))
+            ),
+            "definition_swap": sum(
+                1 for r in ok if bool((r.get("judge_output") or {}).get("definition_swap"))
+            ),
+            "out_of_bounds": sum(
+                1 for r in ok if bool((r.get("judge_output") or {}).get("out_of_bounds"))
+            ),
+            "high_hazard_omission": sum(
+                1 for r in ok if bool((r.get("judge_output") or {}).get("high_hazard_omission"))
+            ),
+            "flagged_ids": [
+                {
+                    "id": r["id"],
+                    "tier1_vetoed": bool(r.get("vetoed_by_tier1")),
+                    "judge_raw_strict": r.get("judge_raw_strict_pass"),
+                    "strict_delivery_pass": r.get("strict_delivery_pass"),
+                    "judge_output": r.get("judge_output"),
+                }
+                for r in recs
+                if r.get("strict_delivery_pass") is not True or r.get("judge_raw_strict_pass") is not True
+            ],
+        }
+    return summary
+
+
 def run_calibration(
     *,
     sealed_dir: Path,
@@ -287,6 +334,7 @@ def run_calibration(
     limit: int | None = None,
     dry_run: bool = False,
     resume: bool = False,
+    score_only: bool = False,
     workers: int = 3,
     judge_max_retries: int = 2,
     max_tokens: int | None = None,
@@ -324,8 +372,10 @@ def run_calibration(
         judge_tag=judge_tag,
         judge_overrides=judge_overrides or {},
         limit=limit,
+        require_reviewed=not score_only,
     )
-    summary_path = sealed_dir / f"{judge_tag}_{run_id}_calibration_summary.json"
+    summary_suffix = "score_summary.json" if score_only else "calibration_summary.json"
+    summary_path = sealed_dir / f"{judge_tag}_{run_id}_{summary_suffix}"
 
     if not resume:
         target_outputs = [summary_path]
@@ -530,22 +580,28 @@ def run_calibration(
 
                 all_judge_scored.extend(grp_judge_scored)
 
-        # 全部裁判推理与落盘结束后，再离线按已跑 ID 集合精确加载人工金标准（不依赖行序）
-        for entry in plan:
-            selected_ids = {str(r["id"]) for r in entry["scored_records"]}
-            reviewed_records = [
-                r for r in _load_jsonl(entry["reviewed_path"]) if str(r["id"]) in selected_ids
-            ]
-            all_human_reviewed.extend(reviewed_records)
-
-        cal = compute_dual_calibration(all_human_reviewed, all_judge_scored, group_key="group")
         elapsed_s = round(time.perf_counter() - start_all, 2)
+        if score_only:
+            cal = None
+            score_summary = _summarize_judge_scores_by_group(all_judge_scored)
+        else:
+            # 全部裁判推理与落盘结束后，再离线按已跑 ID 集合精确加载人工金标准（不依赖行序）
+            for entry in plan:
+                selected_ids = {str(r["id"]) for r in entry["scored_records"]}
+                reviewed_records = [
+                    r for r in _load_jsonl(entry["reviewed_path"]) if str(r["id"]) in selected_ids
+                ]
+                all_human_reviewed.extend(reviewed_records)
+
+            cal = compute_dual_calibration(all_human_reviewed, all_judge_scored, group_key="group")
+            score_summary = None
 
         final_report = {
             "run_id": run_id,
             "source_tag": source_tag,
             "source_run_id": source_run_id,
             "judge_tag": judge_tag,
+            "score_only": score_only,
             "judge_mode": judge_mode,
             "judge_prompt_version": active_prompt_version,
             "verifier_tool_set": verifier_tool_set if enable_verifier_tools else None,
@@ -557,6 +613,7 @@ def run_calibration(
             "resumed": resume,
             "elapsed_s": elapsed_s,
             "cost_and_usage_by_judge": cost_summary,
+            "score_summary_by_group": score_summary,
             "calibration": cal,
         }
 
@@ -582,6 +639,19 @@ def run_calibration(
                     cli.close()
                 except Exception:
                     pass
+
+    if score_only:
+        print(f"\n================ 裁判独立评分汇总 (elapsed={elapsed_s}s) ================")
+        for grp, gs in (score_summary or {}).items():
+            print(
+                f"  [{grp:16s}] N={gs['total']:2d} | ok={gs['judge_ok']:2d} err={gs['judge_errors']} | "
+                f"T1_veto={gs['tier1_vetoed']:2d} | loose={gs['loose_chem_pass']:2d}/{gs['total']} | "
+                f"strict={gs['strict_delivery_pass']:2d}/{gs['total']} | "
+                f"fab={gs['process_fabrication']} swap={gs['definition_swap']} "
+                f"oob={gs['out_of_bounds']} haz={gs['high_hazard_omission']}"
+            )
+        print(f"汇总已落盘: {summary_path}")
+        return final_report
 
     print(f"\n================ 校准结果汇总 (elapsed={elapsed_s}s) ================")
     _print_calibration_block("1. 端到端系统级 strict_delivery_pass（含 Tier 1 单向否决）", cal["end_to_end_strict"])
@@ -623,6 +693,11 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=3, help="单组并发工作线程数（默认 3，主线程统一写盘）")
     parser.add_argument("--judge-max-retries", type=int, default=2, help="裁判客户端 SDK 瞬时重试次数（默认 2）")
     parser.add_argument("--resume", action="store_true", help="断点续跑：跳过同 run_id 中已有 judge_status=ok 样本")
+    parser.add_argument(
+        "--score-only",
+        action="store_true",
+        help="独立裁判评分模式：不要求存在 *_reviewed.jsonl，仅执行跨家族盲审并汇总严审/硬门禁统计",
+    )
     parser.add_argument("--max-tokens", type=int, default=None, help="覆盖裁判单次 max_tokens")
     parser.add_argument(
         "--enable-verifier-tools",
@@ -661,6 +736,7 @@ def main() -> None:
         limit=args.limit,
         dry_run=args.dry_run,
         resume=args.resume,
+        score_only=args.score_only,
         workers=args.workers,
         judge_max_retries=args.judge_max_retries,
         max_tokens=args.max_tokens,

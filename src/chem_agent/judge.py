@@ -65,6 +65,7 @@ DEFAULT_HETEROGENEOUS_JUDGE_MAP: dict[str, str] = {
     "deepseek": "glm-5.3-flash-high",
     "qwen": "deepseek-flash-high",
     "glm": "deepseek-flash-high",
+    "minimax": "deepseek-flash-high",
     "moonshot": "deepseek-flash-high",
 }
 
