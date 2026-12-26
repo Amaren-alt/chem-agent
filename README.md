@@ -4,9 +4,12 @@
 
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![RDKit](https://img.shields.io/badge/Chem-RDKit-009688)](pyproject.toml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?logo=streamlit&logoColor=white)](https://chem-agent-fmwcwv7qypbjctjdk3ran3.streamlit.app/)
 [![Offline Tests](https://img.shields.io/badge/Offline%20Tests-140%20passed-2ea44f)](tests/)
 [![Benchmark](https://img.shields.io/badge/Benchmark-92%20Items%20(0%20IK14%20Leak)-blue)](benchmark/QUOTA.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+> **在线体验（免 API Key）**：[打开 ChemAgent 交互工作台与 Badcase 捉妖实验室 →](https://chem-agent-fmwcwv7qypbjctjdk3ran3.streamlit.app/)
 
 ChemAgent 聚焦解决大模型在化学问答与分子分析中的三类高风险失效：**数值/性质编造（计算漂移）**、**过程官能团与立体化学幻觉（MolReHallu）**，以及**纯文本 LLM-as-a-Judge 在垂类评测中漏检结构错误甚至翻转模型榜单**。
 
@@ -111,7 +114,9 @@ flowchart LR
 
 ## Streamlit 网页 Demo 预览（免 Key 离线可玩）
 
-无需配置任何 API Key 即可启动前 3 项完整离线展示模式（支持直接部署至 **Streamlit Community Cloud**，主入口 `app.py`，仓库已随附 `uv.lock` 与 `.streamlit/config.toml`）：
+- **在线公网 Demo（零配置直达）**：https://chem-agent-fmwcwv7qypbjctjdk3ran3.streamlit.app/
+
+无需配置任何 API Key 即可体验前 3 项完整离线展示模式（仓库随附 `uv.lock` 与 `.streamlit/config.toml`，主入口 `app.py`）：
 
 - **工具直测（免 Key）**：分子体检（Lipinski / QED / PAINS / 盐型不静默剥盐预警）、互变异构相似度对照、4 位小数反应产率与 PubChem GHS 安全检索；
 - **Badcase 实验室（免 Key）**：交互回放 4 大精选真实案例（氟西汀 6/7 翻车、`qwen3.8-flash` 伪造 `[Tool Replay]`、`h3_a5_002` 裁判反超首审、`F1` 故障注入 77.8% 记忆 SMILES 绕过），支持**一键调用本地 RDKit 现场复算证伪**；
