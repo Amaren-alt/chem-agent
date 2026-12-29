@@ -12,6 +12,7 @@ from typing import Any
 from dotenv import load_dotenv
 from openai import OpenAI
 from chem_agent.models import ModelProfile, _deep_thaw, resolve_model_profile
+from chem_agent.provenance import ProvenanceGuard
 from chem_agent.tools import (
     PubChemSnapshotMissError,
     check_smiles,
@@ -345,6 +346,7 @@ def run_agent_with_trace(
     enable_tools: bool = True,
     max_tokens: Any = _UNSET,
     max_non_retryable_repeats: int = 2,
+    enable_provenance_guard: bool = False,
 ) -> dict:
     # 读取 .env 中的密钥与配置，初始化兼容 OpenAI 协议的 HTTP 客户端
     # 显式传入 max_retries（默认 0），防止 SDK 隐式重发推高请求数与成本却在轨迹中不可见
@@ -432,6 +434,7 @@ def run_agent_with_trace(
         messages = [{"role": "system", "content": effective_prompt}]
 
     messages.append({"role": "user", "content": user_question})
+    provenance_guard = ProvenanceGuard.from_messages(messages) if enable_provenance_guard else None
 
     start_time = time.perf_counter()
     trace_steps = []
@@ -462,6 +465,8 @@ def run_agent_with_trace(
             "max_retries": effective_max_retries,
             "enable_tools": enable_tools,
             "tools_version": recorded_tools_version,
+            "provenance_guard_enabled": enable_provenance_guard,
+            "provenance_summary": provenance_guard.summary() if provenance_guard is not None else None,
             "reasoning_tier": reasoning_tier,
             "requested_reasoning_config": recorded_reasoning_config,
             "question": user_question,
@@ -572,6 +577,7 @@ def run_agent_with_trace(
                 args_hash = _compute_args_hash(fn_name, raw_args)
                 breaker_key = (fn_name, args_hash)
 
+                blocked_by_provenance = False
                 if (
                     max_non_retryable_repeats > 0
                     and non_retryable_fail_counts.get(breaker_key, 0) >= max_non_retryable_repeats
@@ -589,8 +595,20 @@ def run_agent_with_trace(
                     }
                 else:
                     circuit_broken = False
-                    # result 只是装返回字典的普通变量；真正干活的是右边的 execute_tool(...)
-                    result = execute_tool(fn_name, raw_args)
+                    prov_decision = (
+                        provenance_guard.check_tool_call(fn_name, raw_args)
+                        if provenance_guard is not None
+                        else None
+                    )
+                    if prov_decision is not None and not prov_decision.allowed:
+                        blocked_by_provenance = True
+                        result = prov_decision.to_blocked_result()
+                    else:
+                        # result 只是装返回字典的普通变量；真正干活的是右边的 execute_tool(...)
+                        result = execute_tool(fn_name, raw_args)
+                        if provenance_guard is not None:
+                            provenance_guard.register_tool_result(fn_name, result, call_id=call.id)
+
                     if result.get("valid") is False:
                         if result.get("retryable", False) is False:
                             non_retryable_fail_counts[breaker_key] = (
@@ -608,6 +626,7 @@ def run_agent_with_trace(
                     "error_type": result.get("error_type"),
                     "retryable": result.get("retryable"),
                     "circuit_broken": circuit_broken,
+                    "blocked_by_provenance": blocked_by_provenance,
                     "result": result,
                 })
                 print(f"[第{step + 1}步 工具调用] {fn_name}({raw_args}) -> {result}")

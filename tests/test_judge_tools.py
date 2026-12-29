@@ -77,6 +77,10 @@ def test_verify_inspect_molecule_chiral_rings_elements_and_functional_groups():
     assert urea_res["functional_group_counts"]["amide"] == 0
     assert urea_res["functional_group_counts"]["urea"] == 1
     assert verify_inspect_molecule("CC(=O)OC(=O)C")["functional_group_counts"]["ester"] == 0
+    assert verify_inspect_molecule("CCOC(=O)C")["functional_group_counts"]["ester"] == 1
+    assert verify_inspect_molecule("CC(=O)OC1=CC=CC=C1C(=O)O")["functional_group_counts"]["ester"] == 1
+    assert verify_inspect_molecule("COC=O")["functional_group_counts"]["ester"] == 1
+    assert verify_inspect_molecule("CCOC(=O)OCC")["functional_group_counts"]["ester"] == 0
     assert verify_inspect_molecule("[NH3+]CC(=O)[O-]")["functional_group_counts"]["carboxylic_acid"] == 1
     assert verify_inspect_molecule("Fc1ccccc1")["functional_group_counts"]["organic_halogen"] == 1
 

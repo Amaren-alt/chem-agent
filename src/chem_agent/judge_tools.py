@@ -43,7 +43,7 @@ _FUNCTIONAL_GROUP_SMARTS: dict[str, str] = {
     "urea": "[NX3][CX3](=[OX1])[NX3]",
     "carbamate": "[NX3][CX3](=[OX1])[OX2]",
     "carboxylic_acid": "[CX3](=O)[OX2H1,OX1H0-]",
-    "ester": "[#6][CX3](=O)[OX2H0;!$([OX2H0][CX3]=[OX1])][#6]",
+    "ester": "[CX3;H1,$([CX3][#6])](=[OX1])[OX2H0][#6;!$([CX3]=[OX1])]",
     "phenolic_hydroxyl": "[OX2H][cX3;$([c]:[c])]",
     "aliphatic_hydroxyl": "[OX2H][CX4]",
     "diaryl_ether": "[c][OX2H0][c]",

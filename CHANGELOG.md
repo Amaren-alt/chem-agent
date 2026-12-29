@@ -1,6 +1,15 @@
 # Changelog
 
-本文档记录 ChemAgent 从 v0.1 原型到 v1.1 7 模型全谱系主榜的完整演进历程。各版本量化评测报告均完整留存于 [`benchmark/`](benchmark/) 目录。
+本文档记录 ChemAgent 从 v0.1 原型到 v1.2 运行时护栏与推理期校验闭环的完整演进历程。各版本量化评测报告均完整留存于 [`benchmark/`](benchmark/) 目录。
+
+## v1.2 — 状态感知 `ProvenanceGuard` 护栏 + 无答案推理期自检（Test-Time Verification）帕累托推移（2026-12-29）
+
+- **v1.2a · 状态感知运行时来源追踪护栏（[`src/chem_agent/provenance.py`](src/chem_agent/provenance.py)）**：
+  - 构建会话级双线可信台账（`trusted_canonical_smiles` + `trusted_raw_user_tokens`），基于 RDKit Canonical Isomeric SMILES 守卫全部 6 类 SMILES 消费入口，并由无状态 v1 升级为状态感知 v2（区分 `require_upstream_lookup` 与 `stop_after_upstream_failure` 消除拦截后重试反弹）；接入 `agent.py`（`enable_provenance_guard=False` 默认兼容）与 `scripts/run_fault_injection_eval.py`（拆分企图绕过 `attempted` 与穿透执行 `executed`）。
+  - **288 条历史真实轨迹离线影子回放**：270 条正常多模型运行（324 次 SMILES 调用）实现 **`0/324 (0.0%)` 真实误杀**，18 条故障运行 14/14 (100%) 命中拦截；三阶段在线消融（`fi2` → `fi_guard1` → `fi_guard2`）将持续故障穿透执行绕过由 **`77.8% (7/9)` 压至 `0.0% (0/9)`**，总严格通过率从 **`44.4% (8/18)` 跃升至 `83.3% (15/18, +38.9 pp)`**（`glm53_g3` 达 `6/6 = 100%`），总花费反降 `11.6%`。详见 [`benchmark/EVAL_REPORT_v1.2a_provenance_guard.md`](benchmark/EVAL_REPORT_v1.2a_provenance_guard.md)。
+- **v1.2b · 无答案同模型推理期确定性自检（[`src/chem_agent/test_time_verify.py`](src/chem_agent/test_time_verify.py)）**：
+  - 落地严格无答案（Reference-Free）+ 同模型（Same-Model）+ 硬冲突门控（Hard-Contradiction Gate）三阶段推理期自检模块（`self_reflect` / `tool_verify` / `tool_verify_v2`）、配对消融脚本 `scripts/run_ttv_eval.py` 与离线测试 `tests/test_test_time_verify.py`，顺手修复 `judge_tools.py` 中 `ester` SMARTS 缺陷，全量离线测试增至 **`160 passed`**。
+  - 在 `Holdout-v2`（30 题配对冻结初稿）上完成双模型 4-Arm 消融（180 题次 0 报错、`0/180` 零回退 `Pass→Fail=0`，全部 24 条改写题经跨家族 `judge_v2.1` 盲审背书、一致率 `23/24 = 95.8%`）：`qwen4-35b-a3b + Self-Reflect` 从 `66.7%` 跃至 **`83.3%`（`¥0.0105/过题`，1/6.3 成本打平旗舰 `glm-5.4`）**；发现并根治跨模型复现的**工具诱导自动化偏见（Tool-Induced Automation Bias）**，经结构化双轨强检（`tool_verify_v2`）将 `glm-5.3-flash` 推至 **`27/30 (90.0%)`（`¥0.0158/过题`，1/3 成本打平旗舰 `MiniMax-M4`）**。详见 [`benchmark/EVAL_REPORT_v1.2b_test_time_verification.md`](benchmark/EVAL_REPORT_v1.2b_test_time_verification.md)。
 
 ## v1.1 — 7 模型全谱系 `Holdout-v2` 公平主榜与帕累托前沿分析（2026-12-26）
 

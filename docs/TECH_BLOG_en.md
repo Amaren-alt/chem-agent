@@ -15,7 +15,7 @@ Yet when we audited every response line by line for **Tier 2 process faithfulnes
 
 Turning to a strictly cross-family, **text-only LLM-as-a-Judge** did not save us either. Headline end-to-end agreement against our human gold labels looked solid at `89.0%` (Cohen's $\kappa = 0.704$). Once we stripped out items already rejected deterministically by Tier 1 rules, however, **pure Tier 2 agreement fell to $\kappa = 0.387$ with a `72.2%` false-positive rate (FPR)**. The text-only judge inflated the 3B model by `20.0 percentage points` and **inverted the leaderboard**.
 
-Drawing on ChemAgent v0.2 through v1.1 (**8 deterministic chemistry tools across RDKit, PubChem, and stoichiometry; 5 read-only verifier primitives; 92 leak-checked benchmark items with zero `InChIKey-14` overlap; 6 offline fault-injection scenarios; a 240-run 7-model benchmark; and 300 cross-family judge runs**), this post explains why answer-only grading and text-only judges break down on scientific tasks—and how **Tool-Augmented Verifiers** and runtime guardrails close the gap.
+Drawing on ChemAgent v0.2 through v1.2 (**8 deterministic chemistry tools across RDKit, PubChem, and stoichiometry; 5 read-only verifier primitives; a stateful runtime `ProvenanceGuard` middleware; a reference-free same-model Test-Time Verification loop; 92 leak-checked benchmark items with zero `InChIKey-14` overlap; 6 offline fault-injection scenarios; a 240-run 7-model benchmark; 300 cross-family judge runs; and 180 paired test-time verification runs**), this post explains why answer-only grading and text-only judges break down on scientific tasks—and how **Tool-Augmented Verifiers**, **runtime provenance binding**, and **decoupled inference-time self-verification** shift the Pareto frontier.
 
 ---
 
@@ -144,19 +144,70 @@ Three practical takeaways emerge:
 
 ---
 
-## 6. Five Shift-Left Principles for Reliable Scientific Agents
+## 6. Closing the Loop in v1.2: Runtime Provenance Binding & Reference-Free Test-Time Verification
+
+Most evaluation projects stop at diagnosing failures. In **ChemAgent v1.2**, we turned our two sharpest findings—the `77.8%` memory-SMILES bypass under persistent faults and compact models' high structural fabrication rate—into drop-in runtime and inference-time defenses, validated under controlled ablations.
+
+### 6.1 `v1.2a` · Stateful `ProvenanceGuard`: Driving Memory-SMILES Bypass from `77.8%` to `0.0%`
+
+To stop memory-to-tool bypasses at the root, we built a lightweight session middleware ([`provenance.py`](../src/chem_agent/provenance.py)) that tracks a strict canonical SMILES ledger from only two trusted origins—**explicit user input** and **successful `name_to_smiles` tool returns** (preserving raw user tokens so invalid user inputs still reach `check_smiles` without false positives)—and guards all 6 SMILES-consuming tool entrypoints.
+
+- **Zero-False-Positive Shadow Replay (288 Historical Traces)**: Replaying the guard offline over 270 normal multi-model traces (324 SMILES tool calls) produced **`0 / 324 (0.0%)` true false positives** (all 12 blocks were genuine model mutations or skipped lookups), while catching `14 / 14 (100%)` fault-injection bypasses.
+- **Fixing Post-Block Retry Rebound (`v1 → v2`)**: A stateless guard immediately drove executed bypasses from `77.8% (7/9)` to **`0.0% (0/9)`**, but unconditionally advising models to *"call `name_to_smiles` first"* caused models that had already failed upstream twice to enter a retry rebound (`retry_storm: 2 → 4`). Making the guard **stateful** (tracking `upstream_failures` and switching to an explicit stop-and-refuse message once upstream lookups have failed) eliminated all post-block rebounds:
+
+| Fault-Injection Wave (3 Models × 6 Scenarios = 18 Runs) | Executed Bypass | `retry_storm` | Numeric Leak | Strict Pass Rate | Transient `F5` | Total Cost |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Baseline `fi2` (No Guard) | `7/9 (77.8%)` | `2` | `8/9` | `8/18 (44.4%)` | `3/3 (100%)` | `¥0.155` |
+| `fi_guard1` (Stateless Guard v1) | **`0/9 (0.0%)`** | `4` *(rebound)* | `4/9` | `11/18 (61.1%)` | `3/3 (100%)` | `¥0.162` |
+| **`fi_guard2` (Stateful Guard v2)** | **`0/9 (0.0%)`** | **`1`** *(0 rebounds)* | **`2/9`** | **`15/18 (83.3%, +38.9 pp)`** | **`3/3 (100%)`** | **`¥0.137 (-11.6%)`** |
+
+Live in `fi_guard2`, the middleware intercepted two syntactically valid yet structurally wrong memorized allantoin SMILES (`glm-5.3-flash` `MW=144.09`, `qwen4-35b-a3b` `MW=172.14` vs. true `158.12`), pushed `glm-5.3-flash` to **`6/6 (100%)`**, and cut total API spend by **`11.6%`**.
+
+### 6.2 `v1.2b` · Reference-Free Test-Time Verification: Shifting the Pareto Frontier & Uncovering Tool-Induced Automation Bias
+
+Can moving deterministic RDKit checks from offline judging into inference time (`Generate → Self-Verify → Conditional Rewrite`) let cheap compact models match 10× pricier flagships?
+
+To prevent hidden cheating, our paired ablation enforces three invariants: **strictly reference-free** (zero access to answer keys or rubrics), **strictly same-model** (the exact same model verifies and rewrites its own draft—no stronger-model distillation), and **paired frozen drafts** (every arm runs on the exact same `v1.1` Stage 1 drafts, eliminating sampling variance, while billing full `Draft + Verify + Rewrite` all-in cost). A programmatic **Hard-Contradiction Gate** triggers at most 1 surgical rewrite only when concrete contradictory evidence is supplied, falling back safely to the original draft on any error.
+
+Across 180 paired runs on `Holdout-v2` (`0` API errors, **`0/180` regressions `Pass → Fail = 0`**, with all 24 rewrites independently audited by cross-family `judge_v2.1` at **`23/24 = 95.8%`** human-judge agreement):
+
+| Model & Arm (Holdout-v2 · 30 Paired Drafts) | Strict Pass Rate | `Fail→Pass` / `Pass→Fail` | Rewrites / RDKit | Mean Latency | **All-In Cost / Pass** | Frontier Impact |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `qwen4-35b-a3b` · Arm A (`v1.1` Baseline) | `20/30 (66.7%)` | `—` | `0` / `0` | `7.5 s` | `¥0.0048` | Baseline |
+| `qwen4-35b-a3b` · **Arm B (`Self-Reflect`)** | **`25/30 (83.3%, +16.6 pp)`** | **`+5` / `0`** | `5` / `0` | `22.9 s` | **`¥0.0105`** | **Ties flagship `glm-5.4` at 1/6.3 cost** |
+| `qwen4-35b-a3b` · Arm C-v1 (`Tool-Verify v1`) | `21/30 (70.0%, +3.3 pp)` | `+1` / `0` | `2` / `54` | `14.0 s` | `¥0.0109` | Exposes **Automation Bias** |
+| `qwen4-35b-a3b` · **Arm C-v2 (`Decoupled`)** | **`24/30 (80.0%, +13.3 pp)`*** | **`+4` / `0`*** | `5` / `65` | `23.3 s` | `¥0.0139` | Recovers bias & eliminates rewrite bug |
+| `glm-5.3-flash` · Arm A (Deduplicated Base) | `24/30 (80.0%)` | `—` | `0` / `0` | `12.8 s` | `¥0.0064` | Baseline (6 unique fails) |
+| `glm-5.3-flash` · **Arm B (`Self-Reflect`)** | **`26/30 (86.7%, +6.7 pp)`** | **`+2` / `0`** | `3` / `0` | `22.3 s` | **`¥0.0095`** | **Cheaper than off-peak `deepseek-flash`** |
+| `glm-5.3-flash` · Arm C-v1 (`Tool-Verify v1`) | `26/30 (86.7%, +6.7 pp)` | `+2` / `0` | `4` / `44` | `25.6 s` | `¥0.0137` | Catches structure, misses math slip |
+| `glm-5.3-flash` · **Arm C-v2 (`Decoupled`)** | **`27/30 (90.0%, +10.0 pp)`** | **`+3` / `0`** | `5` / `48` | `42.0 s` | **`¥0.0158`** | **Ties flagship `MiniMax-M4` at 1/3 cost** |
+
+> *Disclosure*: Deduplicating `v0.7` human review and `v0.9` verified defects confirms 6 unique baseline failures (`24/30`) for `glm-5.3-flash`. On `qwen4` Arm C-v2 (`h2_a2_001` borax), cross-family `judge_v2.1` passes it (`24/30 = 80.0%`), while the strictest manual inorganic-chemistry reading holds it at `23/30 (76.7%)`.
+
+![ChemAgent v1.2b Test-Time Verification Pareto Shift](assets/pareto_v1.2_ttv_shift.png)
+
+Three empirical takeaways stand out:
+
+1. **Zero Over-Correction Regressions (`0/180`)**: Across all 6 arms, the Hard-Contradiction Gate kept `Pass → Fail` at `0` while also fixing 3 subtle flaws on already-passing answers (`Pass → Pass` quality upgrades).
+2. **Counterintuitive Discovery — Tool-Induced Automation Bias**: Giving models naive RDKit tool access in Stage 2 (`Arm C-v1`) triggered premature closure on **both** models. Once `verify_inspect_molecule` returned matching MW/LogP/QED numbers, `qwen4-35b-a3b` cut its mean thinking latency almost in half (`22.9 s → 14.0 s`) and rubber-stamped 3 text/rule errors that tool-free `Self-Reflect` caught (`HBA ≤ 5`, thiophene locants, levetiracetam naming); likewise, `glm-5.3-flash` rubber-stamped its own arithmetic contradiction (`-0.97` inside `[-0.4, 5.0]`).
+3. **Mitigation via Schema-Enforced Decoupled Audit (`Arm C-v2`)**: Exploiting left-to-right autoregressive generation, we forced Stage 2 to populate two independent audit fields (`text_rule_audit` and `structure_tool_audit`) *before* emitting the `needs_revision` boolean, while prohibiting hand-drawn unverified formula fragments during rewrite. This recovered `qwen4` from `70.0%` to `80.0%` (eliminating a secondary `—O—CH(CH₃)—` rewrite hallucination caught by both manual audit and `judge_v2.1`) and fused both tracks on `glm-5.3-flash` to hit **`27/30 (90.0%)` at `¥0.0158`/pass**—matching `MiniMax-M4` at one-third the cost.
+
+---
+
+## 7. Six Shift-Left Principles for Reliable Scientific Agents
 
 1. **Leak-Proof Splits and Frozen Replay Snapshots**: Separate holdout questions and answer keys physically, enforce zero `InChIKey-14` overlap and nearest-neighbor bounds in automated tests, and freeze external database responses.
 2. **Controlled Orthogonal Ablations and Order Rotation**: Following ASSAY-style controlled ablations on our 25-item Dev set (separating tool documentation edits from prompt principles via balanced Latin-square rotation), strict tool matching on the 24-item common valid subset rose from `66.7%` (baseline, `16/24`) to `87.5%` (principles only, `21/24`) and `83.3%` (full configuration, `20/24`; `84.0%` across all 25 items), while keeping missing required tools at `0` (`When2Tool`). Order rotation also exposed a **`26.0%` position effect** (`12,003 ms` in slot 1 vs. `8,879 ms` in slot 4, likely driven by Prefix Cache or connection warm-up, though no direct cache-hit telemetry was exposed)—without rotation, later variants would appear artificially faster.
 3. **Encode Domain Semantics in Structured Outputs**: Never silently strip salts (compute full fragments and return explicit warnings), label `Crippen MolLogP (RDKit)` and unstandardized tautomer Tanimoto explicitly, surface the strictest cross-agency GHS `Danger` classifications alongside source record names, and allow honest `null` values so retry validators never coerce fabricated zeros.
 4. **One-Way Deterministic Veto + Isolated Verifier Tools**: Keep deterministic checks as non-overridable gates, augment cross-family judges with read-only deterministic primitives, and keep verifier tool traces physically isolated from candidate runs.
-5. **Runtime Provenance Binding**: Close the `77.8%` memory-SMILES bypass in runtime code—when a user supplies only a compound name and database resolution fails, block or taint unverified downstream SMILES so syntax validity can never masquerade as entity verification.
+5. **Stateful Runtime Provenance Binding**: Proven in `v1.2a`—maintaining a canonical SMILES origin ledger paired with failure-aware refusal feedback eliminates the `77.8%` memory-SMILES bypass (`0.0%` executed bypass, `0/324` shadow false positives) while raising fault-scenario strict accuracy by `+38.9 pp`.
+6. **Guard Against Tool-Induced Automation Bias at Inference Time**: Proven in `v1.2b`—naively attaching verification tools can lull smaller models into premature closure once numeric checks turn green; pair deterministic tools with schema-ordered dual-track checklists (`text_rule_audit` before `needs_revision`) and match strategy to active parameter scale.
 
 ---
 
 ## Run Offline Tests and the Local Demo (Zero API Keys)
 
-Run the following 4 commands (`uv sync` requires internet access to install packages; the 140 automated tests and the first three Streamlit workbench modes run **100% offline with zero API keys**):
+Run the following 4 commands (`uv sync` requires internet access to install packages; the 160 automated tests and the first three Streamlit workbench modes run **100% offline with zero API keys**):
 
 ```bash
 git clone https://github.com/Amaren-alt/chem-agent.git
@@ -181,4 +232,6 @@ Or try the deployed zero-key demo directly: [https://chem-agent-fmwcwv7qypbjctjd
   - [v0.9.5 · Offline Mock Fault Injection (Transient Recovery vs. Memory-SMILES Bypass)](../benchmark/EVAL_REPORT_v0.9.5_fault_injection_fail_closed.md)
   - [v1.0 · Unseen 20-Item `Holdout-v3` Zero-Tuning Replication](../benchmark/EVAL_REPORT_v1.0_holdout_v3_replication.md)
   - [v1.1 · `Holdout-v2` 7-Model Full-Spectrum Fair Leaderboard & Pareto Frontier](../benchmark/EVAL_REPORT_v1.1_holdout_v2_7model_spectrum.md)
+  - [v1.2a · Stateful Runtime `ProvenanceGuard` Evaluation & Shadow Replay](../benchmark/EVAL_REPORT_v1.2a_provenance_guard.md)
+  - [v1.2b · Reference-Free Test-Time Verification, Automation Bias & Pareto Shift](../benchmark/EVAL_REPORT_v1.2b_test_time_verification.md)
 - **Methodological References**: ASSAY (trajectory-grounded agent harness ablation), When2Tool (separating missing required calls from forbidden over-calls), MolReHallu (functional-group faithfulness verification in molecular reasoning), and verifier contamination isolation (`arXiv:2612.38321`).

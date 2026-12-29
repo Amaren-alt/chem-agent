@@ -94,6 +94,25 @@
     },
     "status_code": 200
   },
+  "{\"data\": null, \"method\": \"GET\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/31347/property/IUPACName,MolecularFormula,MolecularWeight,CanonicalSMILES,IsomericSMILES,InChIKey/JSON\"}": {
+    "bad_json": false,
+    "payload": {
+      "PropertyTable": {
+        "Properties": [
+          {
+            "CID": 31347,
+            "ConnectivitySMILES": "C1CCS(=O)(=O)C1",
+            "IUPACName": "thiolane 1,1-dioxide",
+            "InChIKey": "HXJUTPCZVOIRIF-UHFFFAOYSA-N",
+            "MolecularFormula": "C4H8O2S",
+            "MolecularWeight": "120.17",
+            "SMILES": "C1CCS(=O)(=O)C1"
+          }
+        ]
+      }
+    },
+    "status_code": 200
+  },
   "{\"data\": null, \"method\": \"GET\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/444972/property/IUPACName,MolecularFormula,MolecularWeight,CanonicalSMILES,IsomericSMILES,InChIKey/JSON\"}": {
     "bad_json": false,
     "payload": {
@@ -202,6 +221,25 @@
             "MolecularFormula": "C6H6N2O",
             "MolecularWeight": "122.12",
             "SMILES": "C1=CC(=CN=C1)C(=O)N"
+          }
+        ]
+      }
+    },
+    "status_code": 200
+  },
+  "{\"data\": null, \"method\": \"GET\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/%282s%29-2-%282-oxopyrrolidin-1-yl%29butanamide/property/IUPACName,MolecularFormula,MolecularWeight,CanonicalSMILES,IsomericSMILES,InChIKey/JSON\"}": {
+    "bad_json": false,
+    "payload": {
+      "PropertyTable": {
+        "Properties": [
+          {
+            "CID": 5284583,
+            "ConnectivitySMILES": "CCC(C(=O)N)N1CCCC1=O",
+            "IUPACName": "(2S)-2-(2-oxopyrrolidin-1-yl)butanamide",
+            "InChIKey": "HPHUVLMMVZITSG-LURJTMIESA-N",
+            "MolecularFormula": "C8H14N2O2",
+            "MolecularWeight": "170.21",
+            "SMILES": "CC[C@@H](C(=O)N)N1CCCC1=O"
           }
         ]
       }
@@ -502,6 +540,25 @@
             "MolecularFormula": "C9H13NO2S",
             "MolecularWeight": "199.27",
             "SMILES": "CCOC(=O)C1=C(C(=C(S1)N)C)C"
+          }
+        ]
+      }
+    },
+    "status_code": 200
+  },
+  "{\"data\": null, \"method\": \"GET\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/fluoxetine/property/IUPACName,MolecularFormula,MolecularWeight,CanonicalSMILES,IsomericSMILES,InChIKey/JSON\"}": {
+    "bad_json": false,
+    "payload": {
+      "PropertyTable": {
+        "Properties": [
+          {
+            "CID": 3386,
+            "ConnectivitySMILES": "CNCCC(C1=CC=CC=C1)OC2=CC=C(C=C2)C(F)(F)F",
+            "IUPACName": "N-methyl-3-phenyl-3-[4-(trifluoromethyl)phenoxy]propan-1-amine",
+            "InChIKey": "RTHCYVBBDHJXIQ-UHFFFAOYSA-N",
+            "MolecularFormula": "C17H18F3NO",
+            "MolecularWeight": "309.33",
+            "SMILES": "CNCCC(C1=CC=CC=C1)OC2=CC=C(C=C2)C(F)(F)F"
           }
         ]
       }
@@ -7352,6 +7409,17 @@
       "IdentifierList": {
         "CID": [
           750
+        ]
+      }
+    },
+    "status_code": 200
+  },
+  "{\"data\": {\"smiles\": \"O=S1(=O)CCCC1\"}, \"method\": \"POST\", \"url\": \"https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/cids/JSON\"}": {
+    "bad_json": false,
+    "payload": {
+      "IdentifierList": {
+        "CID": [
+          31347
         ]
       }
     },

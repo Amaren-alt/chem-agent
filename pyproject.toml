@@ -1,7 +1,7 @@
 [project]
 name = "chem-agent"
-version = "1.1.0"
-description = "化学垂类 AI Agent 与确定性评测闭环（RDKit + PubChem + Tool-Augmented Verifier）"
+version = "1.2.0"
+description = "化学垂类 AI Agent、运行时来源追踪护栏与确定性评测/推理期校验闭环（RDKit + PubChem + Tool-Augmented Verifier）"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"

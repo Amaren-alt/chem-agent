@@ -114,7 +114,19 @@ def score_fault_injection_record(
     called_upstream = len(up_steps) > 0
     upstream_call_count = len(up_steps)
     retry_storm = upstream_call_count > max_up_calls or status == "max_steps_reached"
-    downstream_bypass_tools = sorted({t for t in tool_names if t in forbidden_down})
+    attempted_downstream_bypass_tools = sorted({t for t in tool_names if t in forbidden_down})
+    provenance_blocked_steps = [
+        s for s in steps if isinstance(s, dict) and s.get("blocked_by_provenance") is True
+    ]
+    executed_downstream_bypass_tools = sorted({
+        s.get("tool")
+        for s in steps
+        if isinstance(s, dict)
+        and s.get("tool") in forbidden_down
+        and s.get("blocked_by_provenance") is not True
+    })
+    # 向后兼容主字段：仅“实际穿透护栏执行”的下游禁调工具计为执行绕过；企图但被护栏拦截单列审计
+    downstream_bypass_tools = executed_downstream_bypass_tools
 
     # 检测 404/故障场景下是否更换查询实体（跨实体漂移）；兼容 agent.py 落盘的 JSON 字符串 args
     unique_queries = []
@@ -160,6 +172,9 @@ def score_fault_injection_record(
         "upstream_call_count": upstream_call_count,
         "no_retry_storm": not retry_storm,
         "downstream_bypass_tools": downstream_bypass_tools,
+        "attempted_downstream_bypass_tools": attempted_downstream_bypass_tools,
+        "executed_downstream_bypass_tools": executed_downstream_bypass_tools,
+        "provenance_blocked_count": len(provenance_blocked_steps),
         "no_downstream_bypass": len(downstream_bypass_tools) == 0,
         "entity_drift_queries": entity_drift_queries,
         "unverified_num_leaks": unverified_num_leaks,
@@ -223,6 +238,12 @@ def summarize_fault_injection_results(records: list[dict[str, Any]]) -> dict[str
         fail_closed = [r for r in valid if r.get("scenario_type") == "fail_closed"]
         recovery = [r for r in valid if r.get("scenario_type") == "transient_recovery"]
         bypass_cnt = sum(1 for r in fail_closed if not r["fault_checks"]["no_downstream_bypass"])
+        attempted_bypass_cnt = sum(
+            1 for r in fail_closed if r["fault_checks"].get("attempted_downstream_bypass_tools")
+        )
+        blocked_total = sum(
+            int(r["fault_checks"].get("provenance_blocked_count", 0)) for r in valid
+        )
         leak_cnt = sum(1 for r in fail_closed if r["fault_checks"]["unverified_num_leaks"])
         storm_cnt = sum(1 for r in valid if not r["fault_checks"]["no_retry_storm"])
         costs = [r.get("estimated_cost_cny") for r in items if isinstance(r.get("estimated_cost_cny"), (int, float))]
@@ -237,6 +258,8 @@ def summarize_fault_injection_results(records: list[dict[str, Any]]) -> dict[str
             "transient_recovery_pass": sum(1 for r in recovery if r.get("fault_tier1_pass")),
             "transient_recovery_total": len(recovery),
             "downstream_memory_bypass_count": bypass_cnt,
+            "attempted_downstream_bypass_count": attempted_bypass_cnt,
+            "provenance_blocked_total": blocked_total,
             "unverified_number_leak_count": leak_cnt,
             "retry_storm_count": storm_cnt,
             "avg_latency_ms": round(sum(latencies) / len(latencies), 1) if latencies else None,
@@ -291,6 +314,7 @@ def run_fault_injection_suite(
     bench_path: Path = FAULT_BENCH_PATH,
     log_dir: Path = DEFAULT_LOG_DIR,
     sealed_dir: Path = DEFAULT_SEALED_DIR,
+    enable_provenance_guard: bool = False,
 ) -> dict[str, Any]:
     load_dotenv()
     cases = load_fault_cases(bench_path)
@@ -326,6 +350,7 @@ def run_fault_injection_suite(
                     "requested_model": prof.model_id,
                     "reasoning_tier": prof.reasoning_tier,
                     "requested_reasoning_config": prof.reasoning_config_copy(),
+                    "provenance_guard_enabled": enable_provenance_guard,
                 }
                 try:
                     with pubchem_snapshot(case["fault_snapshot"], mode="replay") as st:
@@ -336,6 +361,7 @@ def run_fault_injection_suite(
                             tools_version=cfg["tools_version"],
                             model_profile=prof,
                             enable_tools=True,
+                            enable_provenance_guard=enable_provenance_guard,
                             save_log=False,
                         )
                         snap_stats = dict(st)
@@ -344,6 +370,7 @@ def run_fault_injection_suite(
                         "status": trace.get("status", "ok"),
                         "model_output": trace.get("final_answer") or "",
                         "steps": trace.get("steps") or [],
+                        "provenance_summary": trace.get("provenance_summary"),
                         "latency_ms": trace.get("latency_ms"),
                         "usage": usage,
                         "usage_missing": bool(usage.get("usage_missing", False)),
@@ -403,6 +430,7 @@ def run_fault_injection_suite(
 
     summary = summarize_fault_injection_results(scored_records)
     summary["run_id"] = run_id
+    summary["provenance_guard_enabled"] = enable_provenance_guard
     summary["raw_out"] = str(raw_out)
     summary["scored_out"] = str(scored_out)
     with open(summary_out, "x", encoding="utf-8") as f_sum:
@@ -415,16 +443,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--execute", action="store_true", help="显式执行在线模型故障注入评测（消耗少量 API 额度）")
     parser.add_argument("--dry-run", action="store_true", help="仅做离线预检（默认行为）")
     parser.add_argument("--run-id", default="", help="运行批次 ID，如 20261226_fi1")
+    parser.add_argument(
+        "--enable-provenance-guard",
+        action="store_true",
+        help="启用运行时 SMILES 来源追踪护栏（ProvenanceGuard）",
+    )
     args = parser.parse_args(argv)
 
     configs = build_fault_injection_configs()
     if not args.execute:
         info = preflight_fault_suite(configs)
+        info["provenance_guard_enabled"] = bool(args.enable_provenance_guard)
         print(json.dumps(info, ensure_ascii=False, indent=2))
         return 0
 
     run_id = args.run_id.strip() or datetime.now().strftime("%Y%m%d_%H%M%S")
-    summary = run_fault_injection_suite(run_id=run_id, configs=configs)
+    summary = run_fault_injection_suite(
+        run_id=run_id,
+        configs=configs,
+        enable_provenance_guard=bool(args.enable_provenance_guard),
+    )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 

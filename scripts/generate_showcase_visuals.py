@@ -709,16 +709,266 @@ def generate_fluoxetine_anatomy_chart(output_path: Path) -> None:
     img.save(output_path, format="PNG", optimize=True)
 
 
+def generate_ttv_pareto_shift_chart(output_path: Path) -> None:
+    """生成 ChemAgent v1.2 Test-Time Verification 帕累托前沿推移图（纯 Pillow）。"""
+    W, H = 1600, 960
+    img = Image.new("RGB", (W, H), BG_LIGHT)
+    draw = ImageDraw.Draw(img)
+
+    f_title = load_font(33, bold=True)
+    f_sub = load_font(17)
+    f_axis_title = load_font(19, bold=True)
+    f_tick = load_font(16)
+    f_label = load_font(15, bold=True)
+    f_label_sub = load_font(13)
+    f_card_t = load_font(16, bold=True)
+    f_card_b = load_font(14)
+
+    draw.text(
+        (52, 34),
+        "ChemAgent v1.2b · Test-Time Verification 帕累托前沿推移（Holdout-v2 · N=30）",
+        fill=TEXT_PRIMARY,
+        font=f_title,
+    )
+    draw.text(
+        (52, 80),
+        "配对冻结初稿 · 同模型无答案自检（All-In 含 Draft+Verify+Rewrite 全成本）· 全部 180 次推理 0 回退（Pass→Fail = 0）",
+        fill=TEXT_SECONDARY,
+        font=f_sub,
+    )
+
+    plot_l, plot_t, plot_r, plot_b = 122, 154, 1170, 790
+    draw.rounded_rectangle(
+        [plot_l - 12, plot_t - 12, plot_r + 18, plot_b + 16],
+        radius=14,
+        fill=CARD_BG,
+        outline=BORDER_LIGHT,
+        width=2,
+    )
+
+    x_min_val, x_max_val = 0.0038, 0.095
+    y_min_val, y_max_val = 60.0, 100.0
+
+    def map_x(cost: float) -> float:
+        lo, hi = math.log10(x_min_val), math.log10(x_max_val)
+        return plot_l + (math.log10(cost) - lo) / (hi - lo) * (plot_r - plot_l)
+
+    def map_y(rate: float) -> float:
+        return plot_b - (rate - y_min_val) / (y_max_val - y_min_val) * (plot_b - plot_t)
+
+    # 网格线
+    for yv in [65, 70, 75, 80, 85, 90, 95, 100]:
+        py = map_y(yv)
+        draw.line([(plot_l, py), (plot_r, py)], fill=GRID_COLOR, width=1)
+        lbl = f"{yv}%"
+        tw, th = text_size(draw, lbl, f_tick)
+        draw.text((plot_l - tw - 16, py - th // 2), lbl, fill=TEXT_SECONDARY, font=f_tick)
+
+    for xv in [0.005, 0.01, 0.015, 0.02, 0.05, 0.08]:
+        px = map_x(xv)
+        draw.line([(px, plot_t), (px, plot_b)], fill=GRID_COLOR, width=1)
+        lbl = f"¥{xv:.3f}" if xv < 0.02 else f"¥{xv:.2f}"
+        tw, _ = text_size(draw, lbl, f_tick)
+        draw.text((px - tw // 2, plot_b + 24), lbl, fill=TEXT_SECONDARY, font=f_tick)
+
+    draw.line([(plot_l, plot_b), (plot_r, plot_b)], fill=TEXT_SECONDARY, width=2)
+    draw.line([(plot_l, plot_t), (plot_l, plot_b)], fill=TEXT_SECONDARY, width=2)
+
+    x_title = "每道严审通过题全成本（元 / 题，含初稿+自检+重写，对数刻度 · 越靠左越省钱）"
+    tw, _ = text_size(draw, x_title, f_axis_title)
+    draw.text(((plot_l + plot_r - tw) // 2, plot_b + 58), x_title, fill=TEXT_PRIMARY, font=f_axis_title)
+    draw.text((24, plot_t - 34), "严审通过率 (%)", fill=TEXT_PRIMARY, font=f_axis_title)
+
+    # v1.1 旧帕累托前沿（浅灰虚线）
+    old_frontier = [
+        (0.0048, 66.7),
+        (0.0064, 80.0),
+        (0.0100, 86.7),
+        (0.0468, 90.0),
+        (0.0682, 96.7),
+    ]
+    old_mapped = [(map_x(c), map_y(r)) for c, r in old_frontier]
+    for i in range(len(old_mapped) - 1):
+        draw_dashed_line(draw, old_mapped[i], old_mapped[i + 1], fill=(180, 192, 208), width=2, dash_len=8, gap_len=6)
+
+    # v1.2 新帕累托前沿（深蓝实线）
+    new_frontier = [
+        (0.0048, 66.7),   # qwen4 base
+        (0.0064, 80.0),   # glm53 base
+        (0.0095, 86.7),   # glm53 + Self-Reflect
+        (0.0158, 90.0),   # glm53 + Tool-Verify v2 (打平 MiniMax-M4!)
+        (0.0682, 96.7),   # qwen4-max
+    ]
+    new_mapped = [(map_x(c), map_y(r)) for c, r in new_frontier]
+    for i in range(len(new_mapped) - 1):
+        draw.line([new_mapped[i], new_mapped[i + 1]], fill=BLUE, width=4)
+
+    draw_badge(
+        draw,
+        int(map_x(0.024)),
+        int(map_y(94.2)),
+        "v1.2 新帕累托前沿（蓝线左移）",
+        (239, 246, 255),
+        BLUE,
+        f_label_sub,
+        pad_x=10,
+        pad_y=4,
+        outline=(147, 197, 253),
+    )
+
+    def _draw_arrow(p1: tuple[float, float], p2: tuple[float, float], col: tuple[int, int, int], width: int = 3) -> None:
+        x1, y1 = p1
+        x2, y2 = p2
+        dist = math.hypot(x2 - x1, y2 - y1)
+        if dist < 24:
+            return
+        ux, uy = (x2 - x1) / dist, (y2 - y1) / dist
+        sx, sy = x1 + ux * 14, y1 + uy * 14
+        ex, ey = x2 - ux * 16, y2 - uy * 16
+        draw.line([(sx, sy), (ex, ey)], fill=col, width=width)
+        # 箭头三角
+        px, py = -uy, ux
+        tip = (ex + ux * 4, ey + uy * 4)
+        left = (ex - ux * 10 + px * 6, ey - uy * 10 + py * 6)
+        right = (ex - ux * 10 - px * 6, ey - uy * 10 - py * 6)
+        draw.polygon([tip, left, right], fill=col)
+
+    # 绘制推移轨迹箭头
+    # Qwen4: Base -> Self-Reflect (主跃升), Base -> Tool-v1 -> Tool-v2
+    _draw_arrow((map_x(0.0048), map_y(66.7)), (map_x(0.0105), map_y(83.3)), TEAL, width=3)
+    _draw_arrow((map_x(0.0048), map_y(66.7)), (map_x(0.0109), map_y(70.0)), (180, 192, 208), width=2)
+    _draw_arrow((map_x(0.0109), map_y(70.0)), (map_x(0.0139), map_y(80.0)), TEAL, width=2)
+    # GLM-5.3: Base -> Self-Reflect -> Tool-v2 (90.0%)
+    _draw_arrow((map_x(0.0064), map_y(80.0)), (map_x(0.0095), map_y(86.7)), ORANGE, width=3)
+    _draw_arrow((map_x(0.0095), map_y(86.7)), (map_x(0.0158), map_y(90.0)), RED, width=3)
+
+    # 水平对照虚线：90.0% 与 83.3% 旗舰标尺
+    draw_dashed_line(draw, (map_x(0.0158), map_y(90.0)), (map_x(0.0468), map_y(90.0)), fill=RED, width=2, dash_len=6, gap_len=5)
+    draw_badge(
+        draw,
+        int(map_x(0.0185)),
+        int(map_y(90.0) - 34),
+        "同 90.0% 精度 · 成本仅 MiniMax-M4 的 1/3",
+        (254, 242, 242),
+        RED,
+        f_label_sub,
+        pad_x=8,
+        pad_y=3,
+        outline=(252, 165, 165),
+    )
+
+    draw_dashed_line(draw, (map_x(0.0105), map_y(83.3)), (map_x(0.0660), map_y(83.3)), fill=TEAL, width=2, dash_len=6, gap_len=5)
+    draw_badge(
+        draw,
+        int(map_x(0.024)),
+        int(map_y(83.3) - 28),
+        "同 83.3% 精度 · 成本仅 glm-5.4 的 1/6.3",
+        (240, 253, 250),
+        TEAL,
+        f_label_sub,
+        pad_x=8,
+        pad_y=3,
+        outline=(153, 246, 228),
+    )
+
+    # 绘制点与标注：(label, sub, cost, pct, color, r, dx, dy, is_star)
+    points = [
+        # 旗舰参照
+        ("qwen4-max (旗舰)", "96.7% · ¥0.0682", 0.0682, 96.7, PURPLE, 12, -172, -16, False),
+        ("MiniMax-M4 (旗舰)", "90.0% · ¥0.0468", 0.0468, 90.0, SLATE, 11, 16, -20, False),
+        ("deepseek-flash (v1.1)", "86.7% · ¥0.0100(闲)", 0.0100, 86.7, (100, 116, 139), 10, 22, -20, False),
+        ("glm-5.4 (旗舰)", "83.3% · ¥0.0660", 0.0660, 83.3, AMBER, 11, -12, 16, False),
+        # Qwen4 家族推移
+        ("qwen4-35b 基线", "66.7% · ¥0.0048", 0.0048, 66.7, SLATE, 11, 16, 6, False),
+        ("qwen4 + Tool-v1", "70.0% (自动化偏见)", 0.0109, 70.0, (148, 163, 184), 9, 14, -4, False),
+        ("qwen4 + Tool-v2", "80.0% · ¥0.0139 (+13.3pp)", 0.0139, 80.0, TEAL, 11, 16, -8, False),
+        ("qwen4 + Self-Reflect ★", "83.3% · ¥0.0105 (+16.6pp)", 0.0105, 83.3, TEAL, 14, -224, -14, True),
+        # GLM-5.3 家族推移
+        ("glm-5.3 基线", "80.0% · ¥0.0064", 0.0064, 80.0, ORANGE, 11, -138, 10, False),
+        ("glm-5.3 + Self-Reflect ★", "86.7% · ¥0.0095 (+6.7pp)", 0.0095, 86.7, ORANGE, 13, -222, -42, True),
+        ("glm-5.3 + Tool-v2 ★", "90.0% · ¥0.0158 (+10.0pp)", 0.0158, 90.0, RED, 15, -186, -64, True),
+    ]
+
+    for title, sub, cost, pct, col, r, dx, dy, is_star in points:
+        cx, cy = map_x(cost), map_y(pct)
+        if is_star:
+            draw.ellipse([cx - r - 5, cy - r - 5, cx + r + 5, cy + r + 5], outline=col, width=3)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col, outline=(255, 255, 255), width=2)
+
+        lx, ly = int(cx + dx), int(cy + dy)
+        w1, h1 = text_size(draw, title, f_label)
+        w2, h2 = text_size(draw, sub, f_label_sub)
+        bw, bh = max(w1, w2) + 16, h1 + h2 + 12
+        draw.rounded_rectangle(
+            [lx, ly, lx + bw, ly + bh],
+            radius=7,
+            fill=(255, 255, 255),
+            outline=col if is_star else BORDER_LIGHT,
+            width=2 if is_star else 1,
+        )
+        draw.text((lx + 8, ly + 5), title, fill=col if is_star else TEXT_PRIMARY, font=f_label)
+        draw.text((lx + 8, ly + 7 + h1), sub, fill=TEXT_SECONDARY, font=f_label_sub)
+
+    # 右侧洞察卡片栏
+    side_x, side_w = 1212, 342
+    cards = [
+        (
+            "1. 击穿前沿 · 1/3 成本打平旗舰",
+            RED,
+            "glm-5.3-flash + 双轨 RDKit 自检达到 27/30 (90.0%)，全成本 ¥0.0158/过题，打平 MiniMax-M4 (¥0.0468) 省 66%；qwen4 + Self-Reflect 达 83.3% (¥0.0105)，打平 glm-5.4 省 84%。",
+        ),
+        (
+            "2. 硬冲突门控 · 0/180 零回退",
+            GREEN,
+            "6 组共 180 题次全部满足 Pass→Fail = 0，避免“越改越错”。全部 24 条改写题经跨家族 judge_v2.1 盲审背书，人机一致率 23/24 (95.8%)。",
+        ),
+        (
+            "3. 反直觉发现 · 工具自动化偏见",
+            AMBER,
+            "朴素挂工具（Tool-v1）在两家模型均诱发过早收敛：看到 RDKit 数值绿灯便跳过文本规则检查，导致 qwen4 从纯反思 83.3% 反跌至 70.0%。",
+        ),
+        (
+            "4. 结构化破局 · 双轨强检 v2",
+            BLUE,
+            "JSON 强制先填 text_rule_audit + structure_tool_audit 再吐 needs_revision 开关，qwen4 止损 +10.0 pp，glm-5.3 互补合流达 90.0%。",
+        ),
+    ]
+    cy_card = 152
+    for title, accent, body in cards:
+        wrapped = wrap_text(draw, body, f_card_b, side_w - 34)
+        ch = 50 + len(wrapped) * 21
+        draw.rounded_rectangle([side_x, cy_card, side_x + side_w, cy_card + ch], radius=12, fill=CARD_BG, outline=BORDER_LIGHT, width=2)
+        draw.rounded_rectangle([side_x, cy_card, side_x + 7, cy_card + ch], radius=3, fill=accent)
+        draw.text((side_x + 20, cy_card + 13), title, fill=accent, font=f_card_t)
+        ty = cy_card + 40
+        for ln in wrapped:
+            draw.text((side_x + 20, ty), ln, fill=TEXT_SECONDARY, font=f_card_b)
+            ty += 21
+        cy_card += ch + 16
+
+    draw.text(
+        (52, 896),
+        "口径注：glm-5.3-flash 基线按去重唯一失败集 24/30 (80.0%) 严格口径计；qwen4+Tool-v2 跨家族裁判 24/30 (80.0%) / 最严人工 23/30 (76.7%)；全实验 0 API 报错，实付总费 1.56 元。",
+        fill=TEXT_MUTED,
+        font=f_label_sub,
+    )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(output_path, format="PNG", optimize=True)
+
+
 def main() -> None:
     pareto_path = ASSETS_DIR / "pareto_7model_v1.1.png"
     judge_path = ASSETS_DIR / "judge_evolution_v0.8_to_v1.1.png"
     anatomy_path = ASSETS_DIR / "fluoxetine_case_anatomy.png"
+    ttv_pareto_path = ASSETS_DIR / "pareto_v1.2_ttv_shift.png"
 
     generate_pareto_chart(pareto_path)
     generate_judge_and_scissor_chart(judge_path)
     generate_fluoxetine_anatomy_chart(anatomy_path)
+    generate_ttv_pareto_shift_chart(ttv_pareto_path)
 
-    for p in (pareto_path, judge_path, anatomy_path):
+    for p in (pareto_path, judge_path, anatomy_path, ttv_pareto_path):
         size_kb = p.stat().st_size / 1024.0
         print(f"Generated {p.relative_to(ASSETS_DIR.parent.parent)} ({size_kb:.1f} KB)")
 

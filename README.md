@@ -8,7 +8,7 @@
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![RDKit](https://img.shields.io/badge/Chem-RDKit-009688)](pyproject.toml)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?logo=streamlit&logoColor=white)](https://chem-agent-fmwcwv7qypbjctjdk3ran3.streamlit.app/)
-[![Offline Tests](https://img.shields.io/badge/Offline%20Tests-140%20passed-2ea44f)](tests/)
+[![Offline Tests](https://img.shields.io/badge/Offline%20Tests-160%20passed-2ea44f)](tests/)
 [![Benchmark](https://img.shields.io/badge/Benchmark-92%20Items%20(0%20IK14%20Leak)-blue)](benchmark/QUOTA.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -21,7 +21,7 @@
 
 ChemAgent 聚焦解决大模型在化学问答与分子分析中的三类高风险失效：**数值与物性编造**、**解释过程中的官能团与立体化学幻觉（MolReHallu）**，以及**纯文本 LLM-as-a-Judge 漏检结构错误并导致模型排名失真**。
 
-仓库交付 **8 个确定性化学工具**、**92 题零 `InChIKey-14` 重合评测集**（另含 6 个离线故障注入场景）、**双分制统计评测底座（`rubric_v1.0`）**、**5 个只读校验原语驱动的工具增强型裁判（Tool-Augmented Verifier）** 以及 **140 条全离线测试**。所有核心实验结论均可通过冻结快照与完整评测报告公开核验。
+仓库交付 **8 个确定性化学工具**、**92 题零 `InChIKey-14` 重合评测集**（另含 6 个离线故障注入场景）、**双分制统计评测底座（`rubric_v1.0`）**、**5 个只读校验原语驱动的工具增强型裁判（Tool-Augmented Verifier）**、**状态感知运行时来源追踪护栏（`ProvenanceGuard`）**、**无答案推理期自检闭环（Test-Time Verification）** 以及 **160 条全离线测试**。所有核心实验结论均可通过冻结快照与完整评测报告公开核验。
 
 ---
 
@@ -30,7 +30,8 @@ ChemAgent 聚焦解决大模型在化学问答与分子分析中的三类高风�
 - **挂载工具链带来显著净增益，且更快、更省**：在 30 题 `Holdout-v2` 同模型单变量对照中，启用 8 个化学工具使严审通过率由 `43.3%` 升至 **`86.7%`**（`+43.3 pp`，McNemar `p = 0.00235`），平均耗时反降 `17.7%`（`6.72s → 5.52s`），平均思考长度减少 `70.9%`，闲时单过题成本下降 `19.9%`。
 - **自动客观分与过程忠实度存在显著落差**：`qwen4-35b-a3b` 在纯自动客观判分（Tier 1）高达 **`96.7%`**，但引入过程忠实度审阅（Tier 2）后暴露 9 例结构与规则幻觉（v0.7 首审 8 例 / `70.0%`，全 7 模型统一尺子后 9 例），同口径严审分骤降 `30.0 pp` 至 **`66.7%`**。
 - **工具增强裁判修复排名失真且外推稳定**：为跨家族裁判挂载 5 个只读校验原语后，在 `Holdout-v2`（120 题标定）上纯 Tier 2 `κ` 由纯文本基线的 `0.387` 升至 **`0.705`**（优选路由；默认路由 `0.539`），误放率由 `72.2%` 降至 **`33.3%`** 并恢复排名顺序；零调参外推至全新未见 `Holdout-v3`（20 题 / 60 题次）仍保持 **`κ = 0.698`**，经逐字核验跨两代 180 题次累计真实误杀率为 **`0.0%`**。
-- **持续故障下的记忆绕过盲区**：在 6 场景离线 Mock PubChem 故障测试（18 题次）中，瞬时故障恢复率均为 **`100% (3/3)`**，但持续故障下 **`7/9 (77.8%)`** 触发**记忆 SMILES 绕过**——甚至出现隐瞒检索超时声称“工具校验通过”，以及手写错误结构送入 RDKit 算出错误分子量 `174.12`（真值 `158.12`）的案例（详见 [EVAL_REPORT_v0.9.5](benchmark/EVAL_REPORT_v0.9.5_fault_injection_fail_closed.md)）。
+- **运行时来源追踪护栏将持续故障记忆绕过归零（`v1.2a`）**：针对故障测试暴露的 `77.8% (7/9)` 记忆 SMILES 绕过，构建状态感知 `ProvenanceGuard`（288 条历史轨迹影子回放 **`0/324 (0.0%)` 真实误杀**），三阶段在线消融将穿透执行绕过压至 **`0.0% (0/9)`**、总严格通过率从 **`44.4%` 跃升至 `83.3% (+38.9 pp)`**（`glm-5.3-flash` 达 `6/6 = 100%`），总花费反降 `11.6%`（详见 [EVAL_REPORT_v1.2a](benchmark/EVAL_REPORT_v1.2a_provenance_guard.md)）。
+- **无答案推理期自检击穿帕累托前沿并揭示“工具诱导自动化偏见”（`v1.2b`）**：对两家廉价小模型执行同模型配对 4-Arm 消融（180 题次全程 **`0` 回退 `Pass→Fail=0`**），`qwen4-35b-a3b + Self-Reflect` 从 `66.7%` 升至 **`83.3%`（`¥0.0105/过题`，1/6.3 成本打平旗舰 `glm-5.4`）**；发现朴素挂 RDKit 工具会诱发两家模型“见绿灯即停机”的自动化偏见，升级**结构化双轨强检（`tool_verify_v2`）**后，`glm-5.3-flash` 冲至 **`27/30 (90.0%)`（`¥0.0158/过题`，1/3 成本打平旗舰 `MiniMax-M4`）**（详见 [EVAL_REPORT_v1.2b](benchmark/EVAL_REPORT_v1.2b_test_time_verification.md)）。
 
 ### 典型案例解剖：为何数值全对却暗藏结构幻觉？
 
@@ -58,6 +59,18 @@ ChemAgent 聚焦解决大模型在化学问答与分子分析中的三类高风�
 > **关键观察**：`qwen4-max` 取得最高严审精度（`96.7%`，较 3B 激活 `qwen4-35b-a3b` 高 `+30.0 pp`）；`MiniMax-M4` 30 题总花费低 `36%`（单过题低 `31%`）稳居第二；`deepseek-flash` 延迟最短（`5.52 s`），闲时单过题成本约旗舰 `1/7`（忙时 `1/3.4`）；`glm-5.4` 相比 `glm-5.3-flash` 将人工终审编造数从 `7` 例降至 `1` 例（`-85.7%`），但路由零否决从 `30/30` 退至 `26/30`。工具增强裁判在新增 4 个模型的 120 题零调参外推中达成端到端 `κ = 0.889`（编造检测精确率 `88.9%`、召回率 `80.0%`）。
 
 ![ChemAgent v1.1 7-Model Pareto Frontier](docs/assets/pareto_7model_v1.1.png)
+
+### v1.2 运行时护栏与推理期自检帕累托推移
+
+在 `v1.1` 7 模型评测基础上，`v1.2` 将离线评测暴露的两类核心瓶颈闭环沉淀到运行时与推理期，全部实验零 API 报错、零代码魔改：
+
+| 模块与实验 | 核心机制 | 关键前后对比（实测） | 详细报告 |
+| :--- | :--- | :--- | :---: |
+| **`v1.2a` `ProvenanceGuard`** | 会话级 Canonical SMILES 血缘台账 + 状态感知拦截文案（防 Retry Rebound） | 穿透执行绕过 **`77.8% → 0.0%`** · 故障严格通过率 **`44.4% → 83.3% (+38.9 pp)`** · 288 轨迹影子回放 **`0/324` 误杀** · 花费 **`-11.6%`** | [v1.2a 报告](benchmark/EVAL_REPORT_v1.2a_provenance_guard.md) |
+| **`v1.2b` `qwen4-35b-a3b` TTV** | 同模型无答案自检 + Hard-Contradiction Gate（`Self-Reflect` vs `Tool-v1/v2`） | 严审 **`66.7% → 83.3% (+16.6 pp)`** · 零回退 `Pass→Fail=0` · 全成本 **`¥0.0105/过题`**（1/6.3 成本打平旗舰 `glm-5.4`） | [v1.2b 报告](benchmark/EVAL_REPORT_v1.2b_test_time_verification.md) |
+| **`v1.2b` `glm-5.3-flash` TTV** | 双轨强检 `tool_verify_v2`（`text_rule_audit` + `structure_tool_audit` 破除自动化偏见） | 严审 **`80.0% → 90.0% (+10.0 pp)`** · 零回退 `Pass→Fail=0` · 全成本 **`¥0.0158/过题`**（1/3 成本打平旗舰 `MiniMax-M4`） | [v1.2b 报告](benchmark/EVAL_REPORT_v1.2b_test_time_verification.md) |
+
+![ChemAgent v1.2b Test-Time Verification Pareto Shift](docs/assets/pareto_v1.2_ttv_shift.png)
 
 ### 剪刀差与工具增强裁判跨三轮实证
 
@@ -100,18 +113,20 @@ ChemAgent 聚焦解决大模型在化学问答与分子分析中的三类高风�
 
 ```mermaid
 flowchart LR
-    Q["评测题面<br/>(物理题/答分离 · 0 IK14 泄漏)"] --> A["ChemAgent 主循环<br/>(冻结契约 · 不可变模型配置 · 熔断护栏)"]
-    A <--> T["8 个化学工具<br/>(RDKit 本地计算 + 产率 + PubChem 快照)"]
-    A --> L["结构化轨迹落盘<br/>(工具步骤 · 用量 · 思考档位)"]
+    Q["评测题面<br/>(物理题/答分离 · 0 IK14 泄漏)"] --> A["ChemAgent 主循环<br/>(冻结契约 · 不可变配置 · 熔断护栏)"]
+    A <--> PG["ProvenanceGuard 中间件<br/>(Canonical SMILES 血缘台账 · 状态感知拦截)"]
+    PG <--> T["8 个化学工具<br/>(RDKit 本地计算 + 产率 + PubChem 快照)"]
+    A --> TTV["推理期无答案自检 (TTV)<br/>(同模型双轨强检 + 3 本地 RDKit + 硬冲突门控)"]
+    TTV --> L["结构化轨迹与三阶段成本落盘"]
     L --> T1["Tier 1 确定性硬判<br/>(工具黑白名单 · 单向否决 · 客观事实)"]
     T1 --> T2["Tier 2 过程忠实度审阅<br/>(人工盲审金标准 / 4 类硬门禁)"]
-    T1 --> T3["Tier 3 工具增强型裁判<br/>(100% 跨家族盲审 · 脱敏输入)"]
-    T3 <--> VT["5 个只读校验原语<br/>(RDKit/SMARTS/PubChem 独立快照)<br/>独立审计通道隔离，绝不回填被测轨迹"]
+    T1 --> T3["Tier 3 工具增强型裁判<br/>(100% 跨家族盲审 · 5 只读原语独立隔离)"]
     T2 --> R["双分制与统计报告<br/>(Wilson CI · McNemar · Cohen κ)"]
     T3 --> R
 ```
 
 - **8 个确定性化学工具**（[`src/chem_agent/tools.py`](src/chem_agent/tools.py)）：覆盖 SMILES 校验、理化物性与 Lipinski、PubChem 名称查结构、Morgan 指纹相似度、化学计量反应产率、类药性 QED、PAINS 干扰筛查与 GHS 安全分级。盐型/多组分分子**不静默剥盐**，原样全片段计算并显式返回警告；标明 `Crippen MolLogP (RDKit)` 与未规范化互变异构口径；GHS 四态同构并返回全源最严高危及原始记录名；查无记录时诚实放行 `null`。
+- **运行时来源追踪与推理期自检**（[`src/chem_agent/provenance.py`](src/chem_agent/provenance.py) · [`src/chem_agent/test_time_verify.py`](src/chem_agent/test_time_verify.py)）：前置 `ProvenanceGuard` 追踪用户输入与 `name_to_smiles` 可信 SMILES 血缘，杜绝上游故障下记忆结构穿透下游工具；后置 `Test-Time Verification` 以同模型无答案双轨强检（`text_rule_audit` + `structure_tool_audit`）配硬冲突门控与 3 个纯本地 RDKit 原语，零回退（`Pass→Fail=0`）推移小模型帕累托前沿。
 - **5 个裁判侧只读校验原语**（[`src/chem_agent/judge_tools.py`](src/chem_agent/judge_tools.py)）：提供全分子体检（分子式、环元数、手性中心、20 类官能团 SMARTS 等）、双 SMILES 身份比对、任意 SMARTS 子结构证伪、PubChem 官方记录反查与 GHS 复查。全程零 `eval`/`exec`；裁判调用写入独立字段，与被测轨迹及 PubChem 快照物理隔离。
 - **92 题防泄漏评测集与自动化门禁**（[`benchmark/QUOTA.md`](benchmark/QUOTA.md) · [`benchmark/RUBRIC.md`](benchmark/RUBRIC.md)）：包含 `Dev`（25 题）、`Holdout-v1`（17 题）、`Holdout-v2`（30 题）、`Holdout-v3`（20 题）及 6 场景离线故障集。由 [`tests/test_benchmark_integrity.py`](tests/test_benchmark_integrity.py) 自动守护 ID 唯一、题/答物理隔离、空 InChI 占位键黑名单及留出集零 `InChIKey-14` 重合。
 
@@ -134,7 +149,7 @@ flowchart LR
 
 ## 快速开始
 
-环境要求：Python `>= 3.12` 与 [`uv`](https://docs.astral.sh/uv/)（`uv sync` 安装依赖需联网，随后的 140 条单测与前三大 Demo 模式 **100% 离线运行、零 API Key**）：
+环境要求：Python `>= 3.12` 与 [`uv`](https://docs.astral.sh/uv/)（`uv sync` 安装依赖需联网，随后的 160 条单测与前三大 Demo 模式 **100% 离线运行、零 API Key**）：
 
 ```bash
 git clone https://github.com/Amaren-alt/chem-agent.git
@@ -154,6 +169,10 @@ uv run python scripts/run_holdout_v2_benchmark.py --dry-run
 
 # 预检 Tool-Augmented Verifier 裁判校准配置
 uv run python scripts/run_judge_calibration.py --enable-verifier-tools --dry-run
+
+# 预检 v1.2a 故障注入 ProvenanceGuard 护栏对照与 v1.2b 推理期自检消融
+uv run python scripts/run_fault_injection_eval.py --enable-provenance-guard --dry-run
+uv run python scripts/run_ttv_eval.py --modes self_reflect tool_verify_v2 --dry-run
 ```
 
 ---
@@ -161,10 +180,12 @@ uv run python scripts/run_judge_calibration.py --enable-verifier-tools --dry-run
 ## 文档、评测报告与目录结构
 
 **深度技术长文**
-- [中文长文：当化学 Agent 拿到 96.7% 自动分，却跌出 30 个百分点落差](docs/TECH_BLOG_zh.md)
-- [English Post: When a Chemistry Agent Scores 96.7% Automatically Yet Hides a 30-Point Faithfulness Gap](docs/TECH_BLOG_en.md)
+- [中文长文：当化学 Agent 拿到 96.7% 自动分，却跌出 30 个百分点落差（含 v1.2 护栏与推理期校验）](docs/TECH_BLOG_zh.md)
+- [English Post: When a Chemistry Agent Scores 96.7% Automatically Yet Hides a 30-Point Faithfulness Gap (incl. v1.2)](docs/TECH_BLOG_en.md)
 
 **完整评测报告**
+- [v1.2b · 无答案推理期确定性自检（Test-Time Verification）、自动化偏见与帕累托推移](benchmark/EVAL_REPORT_v1.2b_test_time_verification.md)
+- [v1.2a · 状态感知运行时来源追踪护栏 `ProvenanceGuard` 闭环验证](benchmark/EVAL_REPORT_v1.2a_provenance_guard.md)
 - [v1.1 · `Holdout-v2` 7 模型全谱系公平主榜与帕累托分析](benchmark/EVAL_REPORT_v1.1_holdout_v2_7model_spectrum.md)
 - [v1.0 · `Holdout-v3` 20 题零调参样本外独立复验](benchmark/EVAL_REPORT_v1.0_holdout_v3_replication.md)
 - [v0.9.5 · 离线 Mock 故障注入专项（瞬时恢复 vs 记忆 SMILES 绕过）](benchmark/EVAL_REPORT_v0.9.5_fault_injection_fail_closed.md)
@@ -182,23 +203,25 @@ chem-agent/
 ├── .streamlit/config.toml              # Streamlit 浅色主题与无头部署配置
 ├── src/chem_agent/
 │   ├── tools.py                        # 8 个化学工具 + PubChem 录制/回放快照与线程安全原子落盘
-│   ├── agent.py                        # 多步工具循环、No-Tool 对照与重试熔断护栏
+│   ├── agent.py                        # 多步工具循环、No-Tool 对照、熔断护栏与 ProvenanceGuard 挂载
+│   ├── provenance.py                   # v1.2a 状态感知会话级 SMILES 来源追踪护栏中间件
+│   ├── test_time_verify.py             # v1.2b 同模型无答案推理期自检（双轨强检 + 硬冲突门控）
 │   ├── models.py                       # 深不可变 ModelProfile（DeepSeek / Qwen / GLM / MiniMax 思考档位与计费）
 │   ├── eval_metrics.py                 # rubric_v1.0 双分制、单向否决、四层归因、Wilson CI / McNemar / κ
 │   ├── judge_tools.py                  # 5 个裁判侧只读确定性 RDKit/PubChem 校验原语
 │   ├── judge.py                        # 跨家族盲审裁判（v1.1 纯文本 & v2.1 Tool-Augmented Verifier）
 │   └── showcase_data.py                # 7 模型榜单与 4 例 Badcase 离线结构化展示数据
-├── scripts/                            # 批量评测、快照录制、裁判校准与图表生成脚本（均支持 --dry-run）
+├── scripts/                            # 批量评测、快照录制、裁判校准、TTV 消融与图表生成脚本（均支持 --dry-run）
 ├── benchmark/
 │   ├── RUBRIC.md / QUOTA.md            # 评分细则 v1.0 与题库配额/防泄漏规范
 │   ├── chem_bench_*.jsonl              # 92 题主评测集（Dev 25 + H1 17 + H2 30 + H3 20）+ 6 场景故障集
 │   ├── snapshots/                      # 冻结 PubChem 快照、独立裁判快照与 Mock 故障注入快照
-│   └── EVAL_REPORT_v*.md               # v0.2 – v1.1 全套量化评测、消融与独立复验报告
+│   └── EVAL_REPORT_v*.md               # v0.2 – v1.2b 全套量化评测、消融与独立复验报告
 ├── docs/
 │   ├── TECH_BLOG_zh.md / _en.md        # 中英文深度技术长文
-│   └── assets/                         # 氟西汀案例解剖图、帕累托图、裁判演进图与 Demo 截图
-├── tests/                              # 140 条全离线自动化测试与题库防泄漏门禁
-└── CHANGELOG.md                        # v0.1 – v1.1 完整迭代日志
+│   └── assets/                         # 氟西汀案例解剖图、v1.1/v1.2 帕累托图、裁判演进图与 Demo 截图
+├── tests/                              # 160 条全离线自动化测试与题库防泄漏门禁
+└── CHANGELOG.md                        # v0.1 – v1.2 完整迭代日志
 ```
 
 </details>
