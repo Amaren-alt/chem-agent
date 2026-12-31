@@ -1,6 +1,6 @@
 # ChemAgent v0.3 第一轮 Prompt 开/关消融 Pilot 报告
 
-> **实验定位（严格诚实声明）**：本轮实验在经历独立红队开跑前审查后，明确定性为**“10 题样本内消融 Pilot（`benchmark/chem_bench_v1.jsonl`）+ 2 题同型越界检查（`benchmark/backlog.jsonl`）”**，用于验证 `SYSTEM_PROMPT_V2` 对已暴露边界/安全缺口的定向改善效果及是否误伤正常工具链；**暂不宣称全类别泛化**，真正的六类分层盲测留出集（Holdout Set）将在第 4–8 周扩库时先冻结再建。
+> **实验定位（严格诚实声明）**：本轮实验在经历独立红队开跑前审查后，明确定性为**“10 题样本内消融 Pilot（`benchmark/chem_bench_v1.jsonl`）+ 2 题同型越界检查（`benchmark/backlog.jsonl`）”**，用于验证 `SYSTEM_PROMPT_V2` 对已暴露边界/安全缺口的定向改善效果及是否误伤正常工具链；**暂不宣称全类别泛化**，真正的六类分层盲测留出集（Holdout Set）将在后续扩库阶段先冻结再建。
 >
 > **别名换芯声明**：DeepSeek 官方于 2026-12-14 晚间将 `deepseek-flash` 别名后端从 `DeepSeek-V4.1-Flash-1017` 切换至 **`DeepSeek-V4.1-Flash-1214`**，而服务端 `response.model` 仅回显别名 `deepseek-flash`（无法通过响应字段直接校验快照号）。因此 12-14 的 `EVAL_REPORT_v0.2.md` 仅留作历史档案，本轮于 **2026-12-15 同日、逐题交替（A1→B1→A2→B2）** 重跑 A 组（V1）与 B 组（V2），确保唯一变量为 `SYSTEM_PROMPT`。
 

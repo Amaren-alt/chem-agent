@@ -1,14 +1,14 @@
-"""化学工具函数模块（Day 2–3 由你自己实现）。
+"""确定性化学工具模块（8 个 RDKit / PubChem 工具 + 线程安全离线快照录制/回放）。
 
-Day 2 目标：
-1. check_smiles(smiles: str) -> dict
-   校验 SMILES 是否合法，返回 {"valid": bool, "canonical_smiles": str | None, "error": str | None}
-2. calc_mol_props(smiles: str) -> dict
-   计算分子量(mw)、LogP(logp)、氢键供体(hbd)、氢键受体(hba)、是否符合 Lipinski 规则(lipinski_pass)
-
-Day 3 目标：
-3. name_to_smiles(name: str) -> dict
-   调用 PubChem REST API，把英文化合物名转换为 SMILES，并处理超时/查不到的异常情况。
+工具清单：
+1. check_smiles(smiles)                - 校验 SMILES 合法性并返回规范化 SMILES
+2. calc_mol_props(smiles)              - 计算 MW / Crippen MolLogP / HBD / HBA / Lipinski（不静默剥盐）
+3. name_to_smiles(name)                - 调用 PubChem PUG REST 将英文化合物名转为 SMILES
+4. calc_tanimoto_similarity(s1, s2)    - 计算 Morgan ECFP4 指纹 Tanimoto 相似度（显式披露未规范化互变异构）
+5. calc_reaction_yield(...)            - 计算化学计量理论产量与实际产率（含 >100% 预警）
+6. calc_qed(smiles)                    - 计算定量类药性 QED（含盐/多片段预警）
+7. check_pains(smiles)                 - 基于 RDKit PAINS 目录筛查泛测定干扰子结构警示
+8. get_ghs_safety(query, query_type)   - 检索 PubChem PUG View GHS 安全分级（主源共识 + 全源最严高危不隐藏）
 """
 
 from contextlib import contextmanager
